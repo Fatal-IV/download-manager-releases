@@ -1,6 +1,6 @@
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -22,6 +22,15 @@ use super::segment::{self, Segment};
 const MAX_RETRIES: u32 = 5;
 /// 429 alan parça bu kadar kez beklenip yeniden denenir; her seferinde eşzamanlı bağlantı sayısı azalır.
 const MAX_THROTTLE_RETRIES: u32 = 20;
+/// 429 sonrası ilk bekleme. Sınırı olan CDN'ler (Cloudflare) saniyeler içinde açmaz; sık denemek
+/// pencereyi tazeler.
+static THROTTLE_BASE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(if cfg!(test) { 150 } else { 5000 });
+fn throttle_base() -> Duration {
+    Duration::from_millis(THROTTLE_BASE_MS.load(Ordering::Relaxed))
+}
+/// Ek bağlantılar bu aralıkla tek tek açılır (yavaş başlangıç); ilk 429'da artış durur.
+const RAMP_STEP: Duration = if cfg!(test) { Duration::from_millis(5) } else { Duration::from_millis(400) };
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 /// İndirmeyi tanımlayan, değişmeyen girdiler.
@@ -39,6 +48,8 @@ pub struct JobSpec {
     pub mirrors: Vec<String>,
     /// Ana adres birden fazla IP'ye çözülüyorsa (CDN) bağlantıları bu IP'lere dağıt.
     pub spread_ips: bool,
+    /// Bağlantıların en fazla kaç farklı IP'ye (sunucuya) dağıtılacağı; `spread_ips` açıkken geçerli.
+    pub spread_count: usize,
     /// Tüm indirmelerin paylaştığı hız sınırlayıcı; yoksa sınırsız.
     pub limiter: Option<Arc<super::Limiter>>,
 }
@@ -59,6 +70,8 @@ pub struct SegMeta {
     pub source: String,
     /// Bu parça için kurulan bağlantı sayısı (1 = ilk denemede, fazlası yeniden deneme/devam).
     pub connections_opened: u32,
+    /// Sunucu 429 verdi; parça yeniden denemeden önce bekliyor.
+    pub waiting: bool,
 }
 
 fn lk<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -136,6 +149,64 @@ pub struct JobState {
     /// Doğrulanmış kaynaklar; ilki ana adres. Eski kayıtlarda boş olabilir.
     #[serde(default)]
     pub sources: Vec<String>,
+    /// Sunucularla yapılan konuşmanın özeti; bittikten ve yeniden başlatıldıktan sonra da görülebilsin diye saklanır.
+    #[serde(default)]
+    pub conn: Option<ConnSummary>,
+}
+
+/// Bir sunucu adresine (IP) bağlanan parça sayısı.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostStat {
+    pub host: String,
+    pub segments: u32,
+}
+
+/// İndirmenin hangi sunuculara, kaç parçayla ve hangi yanıtla bölündüğünün kaydı.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ConnSummary {
+    /// Yanıt alan parça sayısı.
+    pub segments: u32,
+    /// Bunlardan HTTP 206 (kısmi içerik) alanların sayısı.
+    pub partial: u32,
+    /// Kaynak adres (ana adres + yansılar) sayısı.
+    pub sources: u32,
+    pub hosts: Vec<HostStat>,
+}
+
+impl ConnSummary {
+    /// Parça kayıtlarından özet çıkarır. Yanıt alan parça yoksa `prev` korunur; önceki çalıştırmada
+    /// görülen ama bu çalıştırmada görünmeyen sunucular da eklenir.
+    pub fn from_meta(meta: &[SegMeta], prev: Option<&ConnSummary>) -> Option<ConnSummary> {
+        let answered: Vec<&SegMeta> = meta.iter().filter(|m| m.http_status > 0).collect();
+        if answered.is_empty() {
+            return prev.cloned();
+        }
+        let mut hosts: Vec<HostStat> = Vec::new();
+        for m in &answered {
+            let Some(r) = &m.remote else { continue };
+            let host = r.rsplit_once(':').map_or(r.as_str(), |(h, _)| h).to_string();
+            match hosts.iter_mut().find(|h| h.host == host) {
+                Some(h) => h.segments += 1,
+                None => hosts.push(HostStat { host, segments: 1 }),
+            }
+        }
+        if let Some(p) = prev {
+            for h in &p.hosts {
+                if !hosts.iter().any(|x| x.host == h.host) {
+                    hosts.push(h.clone());
+                }
+            }
+        }
+        let mut sources: Vec<&str> = answered.iter().map(|m| m.source.as_str()).filter(|s| !s.is_empty()).collect();
+        sources.sort_unstable();
+        sources.dedup();
+        Some(ConnSummary {
+            segments: answered.len() as u32,
+            partial: answered.iter().filter(|m| m.http_status == 206).count() as u32,
+            sources: sources.len() as u32,
+            hosts,
+        })
+    }
 }
 
 impl JobState {
@@ -173,6 +244,9 @@ pub enum Outcome {
 pub struct RunResult {
     pub state: JobState,
     pub outcome: Outcome,
+    /// Sunucu 429 verdi ve bu indirme tek akışa düşürüldü. Yalnızca bu indirme için geçerlidir; hiçbir yerde
+    /// hatırlanmaz.
+    pub throttled: bool,
 }
 
 fn with_part_ext(path: &Path) -> PathBuf {
@@ -201,12 +275,26 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// Sunucuyu yoklar, parçaları planlar ve `.part` dosyasını önceden ayırır.
+/// `n`. 429 sonrası bekleme: `Retry-After` varsa o, yoksa üstel artan süre; en çok 60 sn.
+pub(super) fn throttle_wait(n: u32, retry_after: Option<u64>) -> Duration {
+    let d = match retry_after {
+        Some(s) => Duration::from_secs(s),
+        None => throttle_base() * 2u32.pow(n.saturating_sub(1).min(4)),
+    };
+    d.clamp(Duration::from_secs(1).min(throttle_base()), Duration::from_secs(60))
+}
+
 pub(super) fn retry_after_of(resp: &reqwest::Response) -> Option<u64> {
     retry_after(resp)
 }
 
 pub async fn prepare(client: &Client, spec: &JobSpec) -> Result<JobState, EngineError> {
-    let info = probe(client, &spec.url, &spec.headers).await?;
+    prepare_with(client, spec, &|| {}).await
+}
+
+/// `prepare`; sunucu 429 verip yoklama beklemeye geçtiğinde her seferinde `on_wait` çağrılır.
+pub async fn prepare_with(client: &Client, spec: &JobSpec, on_wait: &(dyn Fn() + Sync)) -> Result<JobState, EngineError> {
+    let info = super::probe::probe_with(client, &spec.url, &spec.headers, on_wait).await?;
     let name = match &spec.filename {
         Some(n) => filename::sanitize(n),
         None => info.filename.clone(),
@@ -251,12 +339,14 @@ pub async fn prepare(client: &Client, spec: &JobSpec) -> Result<JobState, Engine
         part_path,
         final_path,
         sources,
+        conn: None,
     })
 }
 
 /// Adı birden fazla IP'ye çözülen sunucu için her IP'ye sabitlenmiş istemciler üretir.
-/// IPv4 varsa yalnızca IPv4 kullanılır (ulaşılamayan IPv6 adreslerine takılmamak için).
-async fn pinned_clients(url: &str) -> Vec<Client> {
+/// IPv4 ve IPv6 adresleri birlikte değerlendirilir (IPv4 önce); ulaşılamayan adresler kısa bir bağlantı
+/// denemesiyle elenir, böylece çalışmayan bir IPv6 adresine parça düşmez.
+async fn pinned_clients(url: &str, count: usize) -> Vec<Client> {
     let Ok(u) = reqwest::Url::parse(url) else { return Vec::new() };
     let (Some(host), Some(port)) = (u.host_str(), u.port_or_known_default()) else { return Vec::new() };
     if host.parse::<std::net::IpAddr>().is_ok() {
@@ -264,12 +354,27 @@ async fn pinned_clients(url: &str) -> Vec<Client> {
     }
     let Ok(addrs) = tokio::net::lookup_host((host, port)).await else { return Vec::new() };
     let mut ips: Vec<std::net::IpAddr> = addrs.map(|a| a.ip()).collect();
+    // Sistem DNS'i yeterli adres vermediyse genel çözümleyicilerden ek uç sunucular iste (CDN'ler her
+    // çözümleyiciye farklı adres verir).
+    if ips.len() < count {
+        let extra = futures_util::future::join_all(super::dns::PUBLIC_RESOLVERS.iter().map(|r| super::dns::resolve_a(host, r))).await;
+        ips.extend(extra.into_iter().flatten());
+    }
+    // `IpAddr` sıralamasında IPv4 adresleri IPv6'dan önce gelir.
     ips.sort();
     ips.dedup();
-    if ips.iter().any(|ip| ip.is_ipv4()) {
-        ips.retain(|ip| ip.is_ipv4());
-    }
-    ips.truncate(4);
+    ips.truncate(count.max(1) * 2);
+    let probes = ips.iter().map(|ip| {
+        let addr = std::net::SocketAddr::new(*ip, port);
+        async move {
+            let ok = tokio::time::timeout(Duration::from_secs(3), tokio::net::TcpStream::connect(addr)).await;
+            matches!(ok, Ok(Ok(_)))
+        }
+    });
+    let reachable = futures_util::future::join_all(probes).await;
+    let mut ips: Vec<std::net::IpAddr> =
+        ips.into_iter().zip(reachable).filter_map(|(ip, ok)| ok.then_some(ip)).collect();
+    ips.truncate(count);
     if ips.len() < 2 {
         return Vec::new();
     }
@@ -289,7 +394,7 @@ async fn build_sources(client: &Client, spec: &JobSpec, state: &JobState) -> Vec
     let ranged = state.ranged();
     let mut out = Vec::new();
     for (i, url) in urls.into_iter().enumerate() {
-        let mut clients = if spec.spread_ips && ranged { pinned_clients(&url).await } else { Vec::new() };
+        let mut clients = if spec.spread_ips && ranged { pinned_clients(&url, spec.spread_count).await } else { Vec::new() };
         if clients.is_empty() {
             clients.push(client.clone());
         }
@@ -327,6 +432,13 @@ struct Shared {
     /// Aynı anda açık olabilecek bağlantı sayısı; sunucu 429 verirse azalır.
     slots: Arc<Semaphore>,
     cap: AtomicUsize,
+    /// Sunucu en az bir kez 429 verdi; bağlantı artışı durur.
+    throttled: AtomicBool,
+    /// Birden fazla bağlantıyla çalışırken 429 görüldü: bekleyen parçalar başlamaz, çalışanlar biter ve
+    /// kalan iş tek akışa birleştirilir.
+    collapsing: AtomicBool,
+    /// Bu çalıştırma birleştirmeye uygun mu (Range var ve birden fazla bağlantı isteniyor).
+    collapsible: bool,
     limiter: Option<Arc<super::Limiter>>,
 }
 
@@ -367,8 +479,58 @@ impl Shared {
     }
 }
 
+/// Biten baytları koruyup bitmemiş her şeyi, ilk eksik bayttan dosya sonuna uzanan tek parçaya birleştirir.
+/// Böylece kalan iş tek bir istekle (parçalara bölünmeden) indirilebilir.
+fn collapse(state: &JobState) -> JobState {
+    let mut out = state.clone();
+    let (Some(total), Some(p)) = (
+        state.total,
+        state.segments.iter().filter(|s| !s.is_done()).map(Segment::resume_from).min(),
+    ) else {
+        return out;
+    };
+    out.segments = state
+        .segments
+        .iter()
+        .filter(|s| s.start < p)
+        .map(|s| {
+            if s.end < p {
+                *s
+            } else {
+                Segment { start: s.start, end: p - 1, downloaded: p - s.start }
+            }
+        })
+        .collect();
+    out.segments.push(Segment { start: p, end: total - 1, downloaded: 0 });
+    out
+}
+
 /// İndirmeyi çalıştırır. `cancel` tetiklenirse indirilen kısım korunarak `Paused` döner.
+/// Sunucu 429 ile istek sınırı koyarsa paralel parçalar bırakılır ve kalan iş tek istekle bitirilir.
 pub async fn run(
+    client: &Client,
+    spec: &JobSpec,
+    state: JobState,
+    cancel: CancellationToken,
+    on_progress: Arc<dyn Fn(&[Segment], &[SegMeta]) + Send + Sync>,
+) -> RunResult {
+    let mut res = run_once(client, spec, state, cancel.clone(), on_progress.clone()).await;
+    let incomplete = matches!(res.outcome, Outcome::Failed(_)) && !res.state.is_complete();
+    if res.throttled && incomplete && !cancel.is_cancelled() {
+        // Sınır penceresinin açılması için bir süre dokunmadan bekleriz.
+        tokio::select! {
+            _ = cancel.cancelled() => {}
+            _ = tokio::time::sleep(throttle_wait(1, None)) => {}
+        }
+        let mut single = spec.clone();
+        single.connections = 1;
+        res = run_once(client, &single, collapse(&res.state), cancel, on_progress).await;
+        res.throttled = true;
+    }
+    res
+}
+
+async fn run_once(
     client: &Client,
     spec: &JobSpec,
     mut state: JobState,
@@ -399,8 +561,12 @@ pub async fn run(
         total: state.total,
         resuming: state.downloaded() > 0,
         parts: Mutex::new(parts),
-        slots: Arc::new(Semaphore::new(permits)),
-        cap: AtomicUsize::new(permits),
+        // Tek bağlantıyla başlarız; sunucu sınırlıyorsa çoğu istek 429 alıp hiç ilerlemezdi.
+        slots: Arc::new(Semaphore::new(1)),
+        cap: AtomicUsize::new(1),
+        throttled: AtomicBool::new(false),
+        collapsing: AtomicBool::new(false),
+        collapsible: state.ranged() && spec.connections > 1 && permits > 1,
         limiter: spec.limiter.clone(),
     });
 
@@ -412,6 +578,23 @@ pub async fn run(
     }
 
     let reporter_stop = CancellationToken::new();
+    tokio::spawn({
+        let shared = shared.clone();
+        let stop = reporter_stop.clone();
+        async move {
+            while shared.cap.load(Ordering::SeqCst) < permits {
+                tokio::select! {
+                    _ = stop.cancelled() => return,
+                    _ = tokio::time::sleep(RAMP_STEP) => {}
+                }
+                if shared.throttled.load(Ordering::SeqCst) {
+                    return;
+                }
+                shared.cap.fetch_add(1, Ordering::SeqCst);
+                shared.slots.add_permits(1);
+            }
+        }
+    });
     let reporter = tokio::spawn({
         let shared = shared.clone();
         let stop = reporter_stop.clone();
@@ -434,7 +617,7 @@ pub async fn run(
         let err = match res {
             Ok(Ok(())) => {
                 // Bağlantı boşa çıktı: en çok baytı kalan parçayı paylaşarak çalışmaya devam et.
-                if failure.is_none() && !stop.is_cancelled() {
+                if failure.is_none() && !stop.is_cancelled() && !shared.collapsing.load(Ordering::SeqCst) {
                     if let Some(slot) = shared.split_largest() {
                         set.spawn(fetch_segment(shared.clone(), slot, stop.clone()));
                     }
@@ -452,6 +635,7 @@ pub async fn run(
 
     let (segs, meta) = shared.snapshot();
     state.segments = segs;
+    state.conn = ConnSummary::from_meta(&meta, state.conn.as_ref());
     on_progress(&state.segments, &meta);
 
     // Boyut bilinmiyorsa akışın sorunsuz bitmesi tamamlanma demektir.
@@ -474,7 +658,7 @@ pub async fn run(
         Outcome::Failed("İndirme eksik bitti".to_string())
     };
 
-    RunResult { state, outcome }
+    RunResult { state, outcome, throttled: shared.collapsing.load(Ordering::SeqCst) }
 }
 
 /// `.part` dosyasını son adına taşır.
@@ -514,13 +698,24 @@ async fn fetch_segment(
                 Err(_) => return Ok(()),
             },
         };
+        if sh.collapsing.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let n = sh.sources.len();
         let src = &sh.sources[(idx + shift) % n];
         let client = &src.clients[(idx / n + failures) % src.clients.len()];
         let wait = match try_once(&sh, src, client, &slot, &cancel).await {
             Ok(()) => return Ok(()),
+            Err(EngineError::Throttled { .. }) if sh.collapsible => {
+                // Parça kalır; çalışan kardeşler biter, sonra kalan iş tek akışla indirilir.
+                sh.collapsing.store(true, Ordering::SeqCst);
+                sh.throttled.store(true, Ordering::SeqCst);
+                return Ok(());
+            }
             Err(EngineError::Throttled { retry_after }) if throttled < MAX_THROTTLE_RETRIES => {
                 throttled += 1;
+                lk(&slot.meta).waiting = true;
+                sh.throttled.store(true, Ordering::SeqCst);
                 // Bu izni geri vermeyiz: sunucu bu kadar bağlantıyı kaldırmıyor. En az 1 bağlantı kalır.
                 let shrunk = sh.cap.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |c| (c > 1).then(|| c - 1));
                 if shrunk.is_ok() {
@@ -528,7 +723,7 @@ async fn fetch_segment(
                 } else {
                     drop(permit);
                 }
-                Duration::from_secs(retry_after.unwrap_or(2u64.pow(throttled.min(4))).clamp(1, 60))
+                throttle_wait(throttled, retry_after)
             }
             Err(e) if attempt < MAX_RETRIES && e.is_retryable() => {
                 attempt += 1;
@@ -609,6 +804,7 @@ async fn try_once(
         m.remote = resp.remote_addr().map(|a| a.to_string());
         m.source = src.url.clone();
         m.connections_opened += 1;
+        m.waiting = false;
     }
     if sh.ranged {
         if status != StatusCode::PARTIAL_CONTENT {
@@ -691,11 +887,154 @@ mod tests {
     use super::*;
 
     fn spec(url: String, dir: &Path, connections: u32) -> JobSpec {
-        JobSpec { url, dest_dir: dir.to_path_buf(), filename: None, connections, headers: vec![], mirrors: vec![], spread_ips: false, limiter: None }
+        JobSpec { url, dest_dir: dir.to_path_buf(), filename: None, connections, headers: vec![], mirrors: vec![], spread_ips: false, spread_count: 2, limiter: None }
     }
 
     fn noop() -> Arc<dyn Fn(&[Segment], &[SegMeta]) + Send + Sync> {
         Arc::new(|_, _| {})
+    }
+
+    #[tokio::test]
+    async fn probe_outlasts_a_rate_limited_server() {
+        // Sınır birkaç denemeden uzun sürüyor; yoklama pes edip indirmeyi düşürmemeli.
+        let srv = spawn(Cfg { total: 512 * 1024, reject_first: 6, ..Cfg::default() }).await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        let sp = spec(srv.url.clone(), dir.path(), 2);
+        let state = prepare(&client, &sp).await.expect("yoklama 429'larda pes etmemeli");
+        assert_eq!(state.total, Some(512 * 1024));
+    }
+
+    #[tokio::test]
+    async fn completes_against_ip_request_limit() {
+        // Pencerede yalnızca 2 isteğe izin veren sunucu (AnyDesk/Cloudflare benzeri).
+        let total = 4 * 1024 * 1024;
+        let srv = spawn(Cfg { total, rate_limit: Some((2, 1500)), ..Cfg::default() }).await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        let sp = spec(srv.url.clone(), dir.path(), 8);
+        let state = prepare(&client, &sp).await.unwrap();
+        let res = run(&client, &sp, state, CancellationToken::new(), noop()).await;
+        let Outcome::Completed(path) = res.outcome else { panic!("tamamlanmadı: {:?}", res.outcome) };
+        assert_eq!(std::fs::read(path).unwrap(), pattern(total));
+    }
+
+    #[tokio::test]
+    async fn prepare_reports_waiting_on_server_limit() {
+        let srv = spawn(Cfg { total: 512 * 1024, reject_first: 2, ..Cfg::default() }).await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        let sp = spec(srv.url.clone(), dir.path(), 2);
+        let waits = AtomicUsize::new(0);
+        prepare_with(&client, &sp, &|| {
+            waits.fetch_add(1, Ordering::SeqCst);
+        })
+        .await
+        .unwrap();
+        assert_eq!(waits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn segments_flag_waiting_while_throttled() {
+        let total = 4 * 1024 * 1024;
+        let srv = spawn(Cfg { total, rate_limit: Some((2, 1500)), ..Cfg::default() }).await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        let sp = spec(srv.url.clone(), dir.path(), 8);
+        let state = prepare(&client, &sp).await.unwrap();
+        let seen = Arc::new(AtomicBool::new(false));
+        let flag = seen.clone();
+        let cb: Arc<dyn Fn(&[Segment], &[SegMeta]) + Send + Sync> = Arc::new(move |_, m| {
+            if m.iter().any(|x| x.waiting) {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        let res = run(&client, &sp, state, CancellationToken::new(), cb).await;
+        assert!(matches!(res.outcome, Outcome::Completed(_)));
+        assert!(seen.load(Ordering::SeqCst), "429 beklemesi hiç bildirilmedi");
+        assert!(res.state.segments.len() > 1);
+    }
+
+    /// Gerçek ağ: `cargo test live_anydesk -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_anydesk_download() {
+        THROTTLE_BASE_MS.store(5000, Ordering::Relaxed); // gerçek bekleme süreleri
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        let mut sp = spec("https://download.anydesk.com/AnyDesk.exe".into(), dir.path(), 8);
+        sp.headers = vec![("Referer".into(), "https://anydesk.com/".into())];
+        let t = std::time::Instant::now();
+        let state = prepare_with(&client, &sp, &|| println!("[{:?}] yoklama 429, bekleniyor", t.elapsed())).await.unwrap();
+        println!("[{:?}] yoklama tamam: {:?} bayt", t.elapsed(), state.total);
+        let last = Arc::new(Mutex::new(std::time::Instant::now() - Duration::from_secs(9)));
+        let cb: Arc<dyn Fn(&[Segment], &[SegMeta]) + Send + Sync> = Arc::new(move |segs, meta| {
+            let mut l = last.lock().unwrap();
+            if l.elapsed() >= Duration::from_secs(5) {
+                *l = std::time::Instant::now();
+                let got: u64 = segs.iter().map(|s| s.downloaded).sum();
+                let st: Vec<_> = meta.iter().map(|m| (m.http_status, m.waiting)).collect();
+                println!("[{:?}] {} bayt, {} parça, {:?}", t.elapsed(), got, segs.len(), st);
+            }
+        });
+        let res = run(&client, &sp, state, CancellationToken::new(), cb).await;
+        println!("[{:?}] sonuç: {:?}, parça: {}", t.elapsed(), res.outcome, res.state.segments.len());
+        assert!(matches!(res.outcome, Outcome::Completed(_)));
+    }
+
+    #[test]
+    fn collapse_merges_unfinished_work_into_one_tail() {
+        let seg = |start, end, downloaded| Segment { start, end, downloaded };
+        let st = JobState {
+            total: Some(400),
+            accepts_ranges: true,
+            segments: vec![seg(0, 99, 100), seg(100, 199, 30), seg(200, 299, 100), seg(300, 399, 0)],
+            etag: None,
+            last_modified: None,
+            part_path: PathBuf::new(),
+            final_path: PathBuf::new(),
+            sources: vec![],
+            conn: None,
+        };
+        let c = collapse(&st);
+        assert_eq!(c.segments, vec![seg(0, 99, 100), seg(100, 129, 30), seg(130, 399, 0)]);
+    }
+
+    #[tokio::test]
+    async fn throttled_download_collapses_to_a_single_stream() {
+        let total = 4 * 1024 * 1024;
+        let srv = spawn(Cfg { total, rate_limit: Some((2, 1500)), ..Cfg::default() }).await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        let sp = spec(srv.url.clone(), dir.path(), 8);
+        let state = prepare(&client, &sp).await.unwrap();
+        let res = run(&client, &sp, state, CancellationToken::new(), noop()).await;
+        let Outcome::Completed(path) = res.outcome else { panic!("{:?}", res.outcome) };
+        assert_eq!(std::fs::read(path).unwrap(), pattern(total));
+        assert!(res.throttled, "429 görüldü ama tek akışa geçilmedi");
+        assert!(res.state.segments.len() <= 3, "parça sayısı azalmadı: {}", res.state.segments.len());
+        assert!(srv.requests() <= 14, "çok fazla istek: {}", srv.requests());
+    }
+
+    #[tokio::test]
+    async fn unthrottled_download_stays_parallel() {
+        let srv = spawn(Cfg { total: 4 * 1024 * 1024, ..Cfg::default() }).await;
+        let dir = tempfile::tempdir().unwrap();
+        let client = Client::new();
+        let sp = spec(srv.url.clone(), dir.path(), 4);
+        let state = prepare(&client, &sp).await.unwrap();
+        let res = run(&client, &sp, state, CancellationToken::new(), noop()).await;
+        assert!(matches!(res.outcome, Outcome::Completed(_)));
+        assert!(!res.throttled);
+        assert!(res.state.segments.len() >= 4);
+    }
+
+    #[test]
+    fn throttle_wait_grows_and_honors_retry_after() {
+        assert_eq!(throttle_wait(1, Some(3)), Duration::from_secs(3));
+        assert_eq!(throttle_wait(1, Some(500)), Duration::from_secs(60));
+        assert!(throttle_wait(2, None) > throttle_wait(1, None));
+        assert!(throttle_wait(20, None) <= Duration::from_secs(60));
     }
 
     #[tokio::test]

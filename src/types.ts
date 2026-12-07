@@ -21,6 +21,8 @@ export interface Download {
   addedAt: number
   /** Çok parçalı indirmede her parçanın durumu; tek parçaysa boş. */
   segments: Segment[]
+  /** Sunucu parçalamayı desteklemediği için tek bağlantıyla iniyor. */
+  singleConnection?: boolean
   /** Dosya türü: Video, Müzik, Görseller, Belgeler, Arşivler, Programlar, Diğer. */
   category: string
   /** Uygulama duraklattıysa nedeni: ağ yok ya da zamanlayıcı dışı. */
@@ -30,6 +32,14 @@ export interface Download {
   /** Beklenen özetle karşılaştırma: true uyuştu, false uyuşmadı, yok: özet verilmedi. */
   verified?: boolean | null
   scan?: 'scanning' | 'clean' | 'threat' | 'error' | null
+  /** Video indirmesinde HLS/DASH parça ilerlemesi (yt-dlp); parçasız akışta yok. */
+  videoFragments?: { current: number; total: number; workers: number } | null
+  /** Video indirmesinin sunucu ayrıntıları (indirirken ve bittikten sonra). */
+  /** Sunucu istek sınırı (429) koyduğu için indirme bekliyor. */
+  rateLimited?: boolean
+  videoServer?: { host: string; workers: number; throttled: number; stream: number; streams: number } | null
+  /** Parçaların hangi sunuculara bölündüğünün kalıcı özeti; bittikten ve yeniden başlatıldıktan sonra da durur. */
+  conn?: { segments: number; partial: number; sources: number; hosts: { host: string; segments: number }[] } | null
 }
 
 /** Yeni indirmeye eklenebilen isteğe bağlı doğrulama ve kimlik bilgileri. */
@@ -54,7 +64,7 @@ export interface Segment {
   /** Bağlanılan sunucu adresi (IP:port). */
   remote: string | null
   connectionsOpened: number
-  /** Parçanın indirildiği adres (ana adres ya da yansı). */
+  /** Parçanın indirildiği adres (ana adres ya da ek adres). */
   source: string
 }
 
@@ -72,6 +82,8 @@ export interface Settings {
   connections: number
   /** Bağlantıları sunucunun birden çok IP adresine dağıt (CDN). */
   spreadIps: boolean
+  /** Bağlantıların en fazla kaç farklı sunucuya (IP) bölüneceği. */
+  spreadCount: number
   /** Yeni indirmelerin kaydedileceği klasör. */
   downloadDir: string
   /** Aynı anda çalışacak indirme sayısı; fazlası sırada bekler. */
@@ -99,6 +111,13 @@ export type Filter = 'all' | 'active' | 'completed'
 
 export type SortKey = 'newest' | 'oldest' | 'name' | 'size' | 'progress' | 'speed'
 
+export interface ReleaseInfo {
+  version: string
+  /** ISO 8601 yayın zamanı; bilinmiyorsa boş. */
+  date: string
+  notes: string
+}
+
 /** UI'ın motorla konuştuğu tek yüzey. Gerçek uygulamada Tauri komutlarına bağlanır. */
 export interface Api {
   list(): Promise<Download[]>
@@ -120,6 +139,8 @@ export interface Api {
   /** Kurulumla gelen tarayıcı eklentisi klasörünün yolu; yoksa null. */
   extensionPath(): Promise<string | null>
   openExtensionFolder(): Promise<void>
+  /** Yayınlanmış sürümler ve notları, yeniden eskiye. */
+  releaseHistory(): Promise<ReleaseInfo[]>
   /** Tamamlanan dosyanın SHA-256 özetini hesaplar; sonuç abonelik olayıyla gelir. */
   hash(id: string): Promise<void>
   /** Tamamlanan dosyayı Windows Defender ile tarar; sonuç abonelik olayıyla gelir. */

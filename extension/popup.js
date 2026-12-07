@@ -46,6 +46,55 @@ async function load() {
   $('empty').hidden = recent.length > 0
 }
 
+const KIND = { hls: 'HLS', dash: 'DASH', file: 'Dosya' }
+
+function videoName(c) {
+  if (c.pageTitle) return c.pageTitle
+  try {
+    return decodeURIComponent(new URL(c.url).pathname.split('/').filter(Boolean).pop() || c.url)
+  } catch {
+    return c.url
+  }
+}
+
+async function loadVideos() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+  const caps = tab ? await chrome.runtime.sendMessage({ type: 'captures', tabId: tab.id }) : []
+  const list = $('videos')
+  list.replaceChildren()
+  for (const c of caps || []) {
+    const li = document.createElement('li')
+    li.className = 'video'
+    const tag = document.createElement('span')
+    tag.className = 'tag'
+    tag.textContent = KIND[c.kind] + (c.size > 0 ? ` · ${(c.size / 1048576).toFixed(1)} MB` : '')
+    const name = document.createElement('span')
+    name.className = 'name'
+    name.textContent = videoName(c)
+    name.title = c.url
+    const btn = document.createElement('button')
+    btn.textContent = 'İndir'
+    btn.addEventListener('click', async () => {
+      btn.disabled = true
+      li.querySelector('.err')?.remove()
+      const r = await chrome.runtime.sendMessage({ type: 'download', capture: c })
+      if (r?.ok) {
+        btn.textContent = 'Eklendi ✓'
+        load()
+      } else {
+        btn.disabled = false
+        const err = document.createElement('span')
+        err.className = 'err'
+        err.textContent = r?.error || 'İndirme başlatılamadı'
+        li.append(err)
+      }
+    })
+    li.append(tag, name, btn)
+    list.append(li)
+  }
+  $('novideo').hidden = (caps || []).length > 0
+}
+
 $('on').addEventListener('change', () => chrome.storage.local.set({ enabled: $('on').checked }))
 $('min').addEventListener('change', () => {
   const v = Math.max(0, Number($('min').value) || 0)
@@ -55,4 +104,5 @@ $('min').addEventListener('change', () => {
 $('retry').addEventListener('click', checkApp)
 
 load()
+loadVideos()
 checkApp()

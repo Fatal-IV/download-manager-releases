@@ -57,7 +57,7 @@ export function createMockApi(): Api {
     }
   }, 250)
 
-  let settings: Settings = { connections: 8, spreadIps: true, maxConcurrent: 3, downloadDir: 'C:\\Users\\kullanici\\Downloads', speedLimitKbps: 0, scheduleEnabled: false, scheduleStart: 120, scheduleEnd: 480, notifyOnComplete: true, sortByCategory: false, scanOnComplete: false, startMinimized: true, notifyKinds: { downloadComplete: true, downloadFailed: true, hash: true, verify: true, scan: true } }
+  let settings: Settings = { connections: 8, spreadIps: true, spreadCount: 2, maxConcurrent: 3, downloadDir: 'C:\\Users\\kullanici\\Downloads', speedLimitKbps: 0, scheduleEnabled: false, scheduleStart: 120, scheduleEnd: 480, notifyOnComplete: true, sortByCategory: false, scanOnComplete: false, startMinimized: true, notifyKinds: { downloadComplete: true, downloadFailed: true, hash: true, verify: true, scan: true } }
 
   const speedSubs = new Set<(u: SpeedUpdate) => void>()
   let cancelled = false
@@ -142,6 +142,12 @@ export function createMockApi(): Api {
       return String.raw`C:\Users\kullanici\AppData\Local\İndirme Yöneticisi\extension`
     },
     async openExtensionFolder() {},
+    async releaseHistory() {
+      return [
+        { version: '0.1.2', date: '2026-10-04T16:19:00Z', notes: '- Örnek yenilik bir\n- Örnek yenilik iki' },
+        { version: '0.1.1', date: '2026-09-30T10:00:00Z', notes: '' },
+      ]
+    },
     async hash(id) {
       const d = items.get(id)
       if (!d || d.status !== 'completed') return

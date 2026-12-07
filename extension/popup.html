@@ -47,6 +47,12 @@
   li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   li .when { color: var(--mute); font-size: 11px; flex: none; }
   .empty { color: var(--mute); font-size: 12px; }
+  li.video { flex-wrap: wrap; align-items: center; }
+  li.video .tag { flex: none; padding: 1px 6px; border-radius: 6px; background: var(--raised); color: var(--mute); font-size: 10px; font-weight: 600; }
+  li.video .name { flex: 1; }
+  li.video button { flex: none; padding: 4px 10px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+  li.video button:disabled { background: var(--raised); color: var(--ok); cursor: default; }
+  li.video .err { flex-basis: 100%; color: var(--bad); font-size: 11px; }
   footer { padding: 0 16px 14px; font-size: 11px; color: var(--mute); }
 </style>
 </head>
@@ -65,8 +71,14 @@
         <span class="dot" id="dot"></span>
         <span id="status">Uygulama denetleniyor…</span>
       </div>
-      <button class="link" id="retry" hidden>Yeniden dene</button>
+      <button class="link" id="retry" hidden>Yeniden deneyin</button>
     </div>
+  </div>
+
+  <div class="card">
+    <h2>Bu sayfadaki videolar</h2>
+    <ul id="videos"></ul>
+    <p class="empty" id="novideo">Bu sayfada video bulunamadı. Videoyu oynatmayı deneyin.</p>
   </div>
 
   <div class="card">
@@ -92,7 +104,7 @@
     <p class="empty" id="empty">Henüz bir indirme devralınmadı.</p>
   </div>
 
-  <footer>Sağ tık menüsünden de herhangi bir bağlantıyı gönderebilirsin.</footer>
+  <footer>Sağ tık menüsünden de herhangi bir bağlantıyı gönderebilirsiniz.</footer>
   <script src="popup.js"></script>
 </body>
 </html>

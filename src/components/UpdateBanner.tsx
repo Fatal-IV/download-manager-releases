@@ -6,8 +6,8 @@ export function UpdateBanner() {
   if (dismissed || phase === 'idle') return null
 
   return (
-    <div className="fixed bottom-5 right-5 z-20 flex w-[340px] max-w-[calc(100vw-2.5rem)] items-center gap-3 rounded-2xl border border-white/15 bg-panel/85 p-3 pl-4 shadow-[0_16px_50px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.15)] backdrop-blur-2xl">
-      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent text-white">
+    <div className="fixed bottom-5 right-5 z-[35] flex w-[340px] max-w-[calc(100vw-2.5rem)] items-center gap-3 rounded-[20px] border border-edge bg-panel/85 p-3 pl-4 shadow-[0_16px_50px_var(--color-shadow-soft),inset_0_1px_0_rgba(255,255,255,0.15)] backdrop-blur-2xl">
+      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent text-on-accent">
         {phase === 'downloading' ? <Download size={16} /> : <RefreshCw size={16} />}
       </div>
       <div className="min-w-0 flex-1">
@@ -38,7 +38,7 @@ export function UpdateBanner() {
         <button
           type="button"
           onClick={() => void install()}
-          className="h-9 shrink-0 rounded-xl bg-accent px-3 text-xs font-medium text-white shadow-md shadow-accent/30 transition-transform active:scale-95"
+          className="h-9 shrink-0 rounded-full bg-accent px-3 text-xs font-medium text-on-accent shadow-md shadow-accent/30 transition-transform active:scale-95"
         >
           Yenile
         </button>
@@ -48,7 +48,7 @@ export function UpdateBanner() {
           type="button"
           onClick={dismiss}
           aria-label="Kapat"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-mute transition-colors hover:bg-white/10 hover:text-ink"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-mute transition-colors hover:bg-fill hover:text-ink"
         >
           <X size={15} />
         </button>

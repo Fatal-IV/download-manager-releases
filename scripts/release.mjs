@@ -35,8 +35,13 @@ const out = join('src-tauri', 'target', 'release', 'release-upload')
 mkdirSync(out, { recursive: true })
 copyFileSync(join(bundleDir, built), join(out, asset))
 copyFileSync(join(bundleDir, `${built}.sig`), join(out, `${asset}.sig`))
-// README'deki "son sürümü indir" bağlantısı için sürümsüz, sabit adlı kopya.
+// Hem ilk kurulum hem otomatik güncelleme özel arayüzlü kurucuyu (installer/) kullanır: NSIS paketini gömüp
+// sessizce çalıştırır. Güncelleyici bu kurucuyu indirir, bu yüzden imzası kurucu dosyası üzerinden yeniden üretilir.
 const stable = 'IndirmeYoneticisi_x64-setup.exe'
+copyFileSync(join(out, asset), join('installer', 'payload', 'app-setup.exe'))
+run('cargo', ['build', '--release', '--manifest-path', 'installer/Cargo.toml'])
+copyFileSync(join('installer', 'target', 'release', 'installer.exe'), join(out, asset))
+run('npm', ['run', 'tauri', '--', 'signer', 'sign', '-f', KEY_PATH, '-p', '""', join(out, asset)])
 copyFileSync(join(out, asset), join(out, stable))
 
 const latest = {

@@ -6,13 +6,36 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::StreamExt;
 use reqwest::Client;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
-const YTDLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
-const FFMPEG_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+/// Sabitlenmiş araç sürümleri, adresleri ve SHA-256 özetleri (`scripts/update-tools.mjs` üretir).
+const TOOLS_JSON: &str = include_str!("../../tools.json");
+
+#[derive(Deserialize)]
+struct Pinned {
+    url: Option<String>,
+    urls: Option<Vec<String>>,
+    sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    ytdlp: Pinned,
+    ffmpeg: Pinned,
+}
+
+fn manifest() -> Manifest {
+    serde_json::from_str(TOOLS_JSON).expect("tools.json geçersiz")
+}
+
+/// yt-dlp'nin aynı anda indirdiği HLS/DASH parça sayısı (`-N`).
+pub const CONCURRENT_FRAGMENTS: u32 = 4;
+/// Bir ffmpeg kaynağına tanınan en uzun süre; aşılırsa sıradaki kaynağa geçilir.
+const FFMPEG_TIMEOUT: Duration = Duration::from_secs(600);
 /// Siteler sık değiştiği için yt-dlp bu süreden eskiyse kullanılmadan önce kendini günceller.
 const UPDATE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 
@@ -47,11 +70,13 @@ fn command(exe: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
-/// URL'yi dosyaya indirir; ilerleme `(inen, toplam)` olarak bildirilir.
+/// URL'yi dosyaya indirir; ilerleme `0..1` olarak bildirilir. İndirilen içeriğin SHA-256 özeti
+/// `sha256` ile eşleşmezse dosya silinir ve hata döner; eşleşmeyen dosya asla yerine konmaz.
 async fn download_file(
     client: &Client,
     url: &str,
     dest: &Path,
+    sha256: &str,
     on_progress: &(dyn Fn(f64) + Send + Sync),
 ) -> Result<(), String> {
     let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
@@ -62,25 +87,43 @@ async fn download_file(
     let tmp = dest.with_extension("tmp");
     let mut file = tokio::fs::File::create(&tmp).await.map_err(|e| e.to_string())?;
     let mut stream = resp.bytes_stream();
+    let mut hasher = Sha256::new();
     let mut done = 0u64;
     let mut last = 0.0;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        done += chunk.len() as u64;
-        if total > 0 {
-            let p = done as f64 / total as f64;
-            if p - last >= 0.01 {
-                last = p;
-                on_progress(p);
+    let streamed: Result<(), String> = async {
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| e.to_string())?;
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            hasher.update(&chunk);
+            done += chunk.len() as u64;
+            if total > 0 {
+                let p = done as f64 / total as f64;
+                if p - last >= 0.01 {
+                    last = p;
+                    on_progress(p);
+                }
             }
         }
+        file.flush().await.map_err(|e| e.to_string())
     }
-    file.flush().await.map_err(|e| e.to_string())?;
+    .await;
     drop(file);
+    if let Err(e) = streamed {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(e);
+    }
+    if !crate::verify::hex(&hasher.finalize()).eq_ignore_ascii_case(sha256) {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err("Doğrulama başarısız: dosya beklenen özetle eşleşmiyor".to_string());
+    }
     tokio::fs::rename(&tmp, dest).await.map_err(|e| e.to_string())?;
     on_progress(1.0);
     Ok(())
+}
+
+/// Hata mesajlarında hangi kaynağın başarısız olduğunu göstermek için adresin sunucu adı.
+fn host_of(url: &str) -> &str {
+    url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url)
 }
 
 /// Eksik araçları indirir. `on_progress(ad, 0..1)` ile ilerleme bildirilir.
@@ -89,7 +132,8 @@ pub async fn ensure(client: &Client, tools: &Tools, on_progress: Box<dyn Fn(&str
 
     if !tools.ytdlp().is_file() {
         let cb = |p: f64| on_progress("yt-dlp", p);
-        download_file(client, YTDLP_URL, &tools.ytdlp(), &cb)
+        let pin = manifest().ytdlp;
+        download_file(client, pin.url.as_deref().unwrap_or_default(), &tools.ytdlp(), &pin.sha256, &cb)
             .await
             .map_err(|e| format!("yt-dlp indirilemedi: {e}"))?;
     } else if is_stale(&tools.ytdlp()) {
@@ -100,7 +144,22 @@ pub async fn ensure(client: &Client, tools: &Tools, on_progress: Box<dyn Fn(&str
     if !tools.ffmpeg().is_file() {
         let zip = tools.dir.join("ffmpeg.zip");
         let cb = |p: f64| on_progress("ffmpeg", p);
-        download_file(client, FFMPEG_URL, &zip, &cb).await.map_err(|e| format!("ffmpeg indirilemedi: {e}"))?;
+        let mut errors: Vec<String> = Vec::new();
+        let mut done = false;
+        let pin = manifest().ffmpeg;
+        for url in pin.urls.unwrap_or_default() {
+            match tokio::time::timeout(FFMPEG_TIMEOUT, download_file(client, &url, &zip, &pin.sha256, &cb)).await {
+                Ok(Ok(())) => {
+                    done = true;
+                    break;
+                }
+                Ok(Err(e)) => errors.push(format!("{}: {e}", host_of(&url))),
+                Err(_) => errors.push(format!("{}: zaman aşımı", host_of(&url))),
+            }
+        }
+        if !done {
+            return Err(format!("ffmpeg indirilemedi ({})", errors.join("; ")));
+        }
         let unpacked = tools.dir.join("ffmpeg-unpacked");
         let _ = tokio::fs::remove_dir_all(&unpacked).await;
         tokio::fs::create_dir_all(&unpacked).await.map_err(|e| e.to_string())?;
@@ -209,12 +268,51 @@ pub fn format_args(quality: &str) -> Vec<String> {
     }
 }
 
+/// Çıktı dosya adı şablonu. Düz akış adreslerinde (`master.txt`, `index.m3u8`) yt-dlp başlığı "master" gibi
+/// anlamsız çıktığı için sayfa başlığı kullanılır; bilinen sitelerde yt-dlp'nin kendi başlığı kalır.
+fn output_template(url: &str, name: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    let bare = [".m3u8", ".mpd", ".txt"].iter().any(|e| path.ends_with(e));
+    if bare && !name.trim().is_empty() {
+        format!("{} [%(id)s].%(ext)s", name.trim().replace('%', "%%"))
+    } else {
+        "%(title).150B [%(id)s].%(ext)s".to_string()
+    }
+}
+
+/// yt-dlp'nin ilerleme dışındaki satırlarından çıkardığımız sunucu/akış bilgisi.
+#[derive(Debug, PartialEq)]
+pub enum Note {
+    /// Sunucu HTTP 429 (çok fazla istek) döndürdü; yt-dlp bekleyip yeniden deniyor.
+    Throttled,
+    /// İndirilecek akış sayısı (görüntü + ses ayrıysa 2).
+    Streams(u32),
+    /// Yeni bir akışın indirilmesi başladı.
+    StreamStarted,
+}
+
+pub fn parse_note(line: &str) -> Option<Note> {
+    let l = line.trim();
+    if l.starts_with("[download] Got error:") && l.contains("HTTP Error 429") {
+        return Some(Note::Throttled);
+    }
+    if let Some(rest) = l.strip_prefix("[info] ").and_then(|r| r.split_once("Downloading ")).map(|(_, r)| r) {
+        // "1 format(s): 2983+group_closedual-Turkish"
+        if let Some((_, ids)) = rest.split_once("format(s):") {
+            return Some(Note::Streams(ids.trim().split('+').count() as u32));
+        }
+    }
+    l.starts_with("[download] Destination:").then_some(Note::StreamStarted)
+}
+
 /// yt-dlp'nin ilerleme satırı: `DMP|inen|toplam|tahmini toplam|hız`.
 #[derive(Debug, PartialEq)]
 pub struct Progress {
     pub downloaded: u64,
     pub total: u64,
     pub speed: f64,
+    /// HLS/DASH akışlarında (şu anki parça, toplam parça); parçasız indirmede `None`.
+    pub fragments: Option<(u64, u64)>,
 }
 
 pub fn parse_progress(line: &str) -> Option<Progress> {
@@ -228,6 +326,10 @@ pub fn parse_progress(line: &str) -> Option<Progress> {
         downloaded: num(f[0])? as u64,
         total: num(f[1]).or_else(|| num(f[2])).unwrap_or(0.0) as u64,
         speed: num(f[3]).unwrap_or(0.0),
+        fragments: match (f.get(4).and_then(|v| num(v)), f.get(5).and_then(|v| num(v))) {
+            (Some(i), Some(n)) if n > 0.0 => Some((i as u64, n as u64)),
+            _ => None,
+        },
     })
 }
 
@@ -251,6 +353,8 @@ pub enum RunOutcome {
 pub struct RunSpec<'a> {
     pub tools: &'a Tools,
     pub url: &'a str,
+    /// Kullanıcının/sayfanın verdiği ad (dosya adı ipucu); boş olabilir.
+    pub name: &'a str,
     pub dest_dir: &'a Path,
     pub quality: &'a str,
     pub headers: &'a [(String, String)],
@@ -259,16 +363,24 @@ pub struct RunSpec<'a> {
 }
 
 /// Videoyu indirir. İptalde süreç ağacı öldürülür; yt-dlp bir sonraki çalıştırmada `.part` dosyasından sürdürür.
-pub async fn run(spec: RunSpec<'_>, cancel: CancellationToken, on_progress: impl Fn(Progress)) -> RunOutcome {
+pub async fn run(
+    spec: RunSpec<'_>,
+    cancel: CancellationToken,
+    on_progress: impl Fn(Progress),
+    on_note: impl Fn(Note),
+) -> RunOutcome {
     let mut cmd = command(spec.tools.ytdlp());
     cmd.args(["--no-playlist", "--no-warnings", "--newline", "--no-colors", "--progress", "--no-simulate"])
-        .args(["--progress-template", "download:DMP|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s"])
+        .args(["--progress-template", "download:DMP|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.fragment_index)s|%(progress.fragment_count)s"])
         .args(["--print", "after_move:DMF|%(filepath)s"])
-        .args(["-N", "4", "--ffmpeg-location"])
+        .args(["-N", &CONCURRENT_FRAGMENTS.to_string(), "--ffmpeg-location"])
         .arg(&spec.tools.dir)
         .arg("-P")
         .arg(spec.dest_dir)
-        .args(["-o", "%(title).150B [%(id)s].%(ext)s"])
+        .args(["-o", &output_template(spec.url, spec.name)])
+        // Sunucu 429 ile hız sınırı koyduğunda üstel bekleyip yeniden dene; parçayı sessizce atlama
+        // (atlanırsa film bozuk çıkar), bunun yerine hata ver ve `.ytdl` kaydından sürdürülebilsin.
+        .args(["--fragment-retries", "30", "--retry-sleep", "fragment:exp=1:30", "--abort-on-unavailable-fragments"])
         .args(format_args(spec.quality))
         .args(header_args(spec.headers));
     if spec.limit_kbps > 0 {
@@ -305,6 +417,8 @@ pub async fn run(spec: RunSpec<'_>, cancel: CancellationToken, on_progress: impl
                 Ok(Some(l)) => {
                     if let Some(p) = parse_progress(&l) {
                         on_progress(p);
+                    } else if let Some(n) = parse_note(&l) {
+                        on_note(n);
                     } else if let Some(path) = l.trim().strip_prefix("DMF|") {
                         final_path = Some(PathBuf::from(path));
                     }
@@ -334,13 +448,100 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_ytdlp_notes_for_server_details() {
+        assert_eq!(
+            parse_note("[download] Got error: HTTP Error 429: Too Many Requests. Retrying fragment 109 (10/10)..."),
+            Some(Note::Throttled)
+        );
+        assert_eq!(parse_note("[download] Got error: HTTP Error 429: Too Many Requests. Retrying (1/10)..."), Some(Note::Throttled));
+        // Başka hatalar hız sınırı sayılmaz.
+        assert_eq!(parse_note("[download] Got error: HTTP Error 500: Server Error. Retrying (1/10)..."), None);
+        assert_eq!(parse_note("[info] master: Downloading 1 format(s): 2983+group_closedual-Turkish"), Some(Note::Streams(2)));
+        assert_eq!(parse_note("[info] x: Downloading 1 format(s): 22"), Some(Note::Streams(1)));
+        assert_eq!(parse_note(r"[download] Destination: C:\master [master].f2983.mp4"), Some(Note::StreamStarted));
+        assert_eq!(parse_note("[download]  50.0% of 10MiB"), None);
+    }
+
+    #[test]
+    fn bare_stream_urls_use_page_title_as_file_name() {
+        assert_eq!(output_template("https://cdn/x/txt/master.txt", "Film Adı"), "Film Adı [%(id)s].%(ext)s");
+        assert_eq!(output_template("https://cdn/a/index.m3u8?t=1", "Film"), "Film [%(id)s].%(ext)s");
+        // Boş başlık ya da bilinen site: yt-dlp'nin kendi başlığı.
+        assert_eq!(output_template("https://cdn/x/master.m3u8", ""), "%(title).150B [%(id)s].%(ext)s");
+        assert_eq!(output_template("https://www.youtube.com/watch?v=1", "Film"), "%(title).150B [%(id)s].%(ext)s");
+    }
+
+    #[test]
+    fn host_of_extracts_server_name() {
+        assert_eq!(host_of("https://github.com/a/b.zip"), "github.com");
+        assert_eq!(host_of("nonsense"), "nonsense");
+    }
+
+    #[test]
+    fn pinned_tools_manifest_is_complete() {
+        let m = manifest();
+        for sha in [&m.ytdlp.sha256, &m.ffmpeg.sha256] {
+            assert_eq!(sha.len(), 64);
+            assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        assert!(m.ytdlp.url.unwrap().starts_with("https://"));
+        assert!(m.ffmpeg.urls.unwrap().iter().all(|u| u.starts_with("https://")));
+    }
+
+    /// Yerel bir sunucudan `body` içeriğini döndürüp `download_file`'ı verilen özetle çalıştırır.
+    async fn serve_and_download(body: &'static [u8], sha256: &str, name: &str) -> (Result<(), String>, PathBuf) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            sock.write_all(head.as_bytes()).await.unwrap();
+            sock.write_all(body).await.unwrap();
+        });
+        let dest = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_file(&dest);
+        let r = download_file(&Client::new(), &format!("http://127.0.0.1:{port}/x"), &dest, sha256, &|_| {}).await;
+        (r, dest)
+    }
+
+    #[tokio::test]
+    async fn download_with_matching_sha256_is_kept() {
+        // "abc" için bilinen SHA-256.
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let (r, dest) = serve_and_download(b"abc", sha, "dm-verify-ok.bin").await;
+        assert_eq!(r, Ok(()));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
+        let _ = std::fs::remove_file(&dest);
+    }
+
+    #[tokio::test]
+    async fn download_with_wrong_sha256_is_rejected_and_removed() {
+        let (r, dest) = serve_and_download(b"abc", &"0".repeat(64), "dm-verify-bad.bin").await;
+        assert!(r.unwrap_err().contains("Doğrulama başarısız"));
+        assert!(!dest.exists(), "doğrulanmayan dosya yerine konmamalı");
+        assert!(!dest.with_extension("tmp").exists(), "geçici dosya silinmeli");
+    }
+
+    #[test]
+    fn parses_fragment_position_for_segmented_streams() {
+        let p = parse_progress("DMP|10|NA|2000|NA|312|1500").unwrap();
+        assert_eq!(p.fragments, Some((312, 1500)));
+        // Parçasız (tek dosya) indirmede yt-dlp "NA" yazar.
+        assert_eq!(parse_progress("DMP|10|NA|2000|NA|NA|NA").unwrap().fragments, None);
+        // Sıra bilinip toplam bilinmiyorsa gösterilmez.
+        assert_eq!(parse_progress("DMP|10|NA|2000|NA|5|NA").unwrap().fragments, None);
+    }
+
+    #[test]
     fn parses_progress_lines() {
         assert_eq!(
             parse_progress("DMP|1024|4096|NA|512.5"),
-            Some(Progress { downloaded: 1024, total: 4096, speed: 512.5 })
+            Some(Progress { downloaded: 1024, total: 4096, speed: 512.5, fragments: None })
         );
         // Kesin toplam yoksa tahmini toplam kullanılır; hız bilinmiyorsa 0.
-        assert_eq!(parse_progress("DMP|10|NA|2000|NA"), Some(Progress { downloaded: 10, total: 2000, speed: 0.0 }));
+        assert_eq!(parse_progress("DMP|10|NA|2000|NA"), Some(Progress { downloaded: 10, total: 2000, speed: 0.0, fragments: None }));
         assert_eq!(parse_progress("[download] 50%"), None);
         assert_eq!(parse_progress("DMP|NA|1|1|1"), None);
     }
@@ -385,8 +586,9 @@ mod tests {
         let info = info(&tools, url, &[]).await.unwrap();
         assert_eq!(info.title, "Me at the zoo");
         let out = run(
-            RunSpec { tools: &tools, url, dest_dir: &dir.join("out"), quality: "360", headers: &[], limit_kbps: 0 },
+            RunSpec { tools: &tools, url, name: "", dest_dir: &dir.join("out"), quality: "360", headers: &[], limit_kbps: 0 },
             CancellationToken::new(),
+            |_| {},
             |_| {},
         )
         .await;

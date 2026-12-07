@@ -2,29 +2,55 @@
 
 @theme {
   --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
-  /* Discord "Ash" */
-  --color-bg: #313338;
-  --color-panel: #2b2d31;
-  --color-raised: #383a40;
-  --color-line: #3f4147;
-  --color-ink: #dbdee1;
-  --color-mute: #949ba4;
-  --color-accent: #5865f2;
-  --color-dock: rgb(128 132 142 / 0.16);
-  --color-ok: #3ecf8e;
-  --color-warn: #f5b14c;
-  --color-bad: #ff6b6b;
+  /* Koyu: soğuk grafit, tek vurgu mavi */
+  --color-bg: #101318;
+  --color-panel: #1a1f27;
+  --color-raised: #252c37;
+  --color-line: #2f3744;
+  --color-ink: #f1f4f9;
+  --color-mute: #a3acbb;
+  --color-accent: #5ea2ff;
+  --color-on-accent: #06142b;
+  --color-dock: rgb(50 58 72 / 0.45);
+  --color-ok: #4fd1a0;
+  --color-warn: #f2b65a;
+  --color-bad: #ff7676;
+  /* Katmanlar: koyuda beyaz/siyah, açıkta mürekkep tonu. Bileşenler sabit beyaz/siyah yerine bunları kullanır. */
+  --color-fill: rgb(255 255 255 / 0.1);
+  --color-fill-hover: rgb(255 255 255 / 0.15);
+  --color-fill-soft: rgb(255 255 255 / 0.05);
+  --color-inset: rgb(0 0 0 / 0.2);
+  --color-edge: rgb(255 255 255 / 0.12);
+  --color-edge-strong: rgb(255 255 255 / 0.22);
+  --color-scrim: rgb(0 0 0 / 0.55);
+  --color-shadow-strong: rgb(0 0 0 / 0.55);
+  --color-shadow-soft: rgb(0 0 0 / 0.35);
 }
 
+/* Açık tema: saf beyaz/siyah yok; gölgeler zemin tonuna (soğuk mavi-gri) boyalı. Durum renkleri aynı tonların
+   beyaz zeminde 4.5:1 okunacak koyu hâli. */
 :root[data-theme='light'] {
-  --color-bg: #f4f5f8;
-  --color-panel: #ffffff;
-  --color-raised: #eef0f5;
-  --color-line: #dfe2ea;
-  --color-ink: #1b1e27;
-  --color-mute: #6b7280;
-  --color-accent: #4a68e8;
-  --color-dock: rgb(107 114 128 / 0.12);
+  --color-bg: #e9edf3;
+  --color-panel: #f9fbfd;
+  --color-raised: #dde3ec;
+  --color-line: #d3dae5;
+  --color-ink: #131821;
+  --color-mute: #525c6d;
+  --color-accent: #0a5fd6;
+  --color-on-accent: #ffffff;
+  --color-dock: rgb(255 255 255 / 0.6);
+  --color-ok: #0d7350;
+  --color-warn: #8f5500;
+  --color-bad: #c42b3b;
+  --color-fill: rgb(19 24 33 / 0.06);
+  --color-fill-hover: rgb(19 24 33 / 0.1);
+  --color-fill-soft: rgb(19 24 33 / 0.03);
+  --color-inset: rgb(19 24 33 / 0.05);
+  --color-edge: rgb(19 24 33 / 0.1);
+  --color-edge-strong: rgb(19 24 33 / 0.16);
+  --color-scrim: rgb(19 24 33 / 0.4);
+  --color-shadow-strong: rgb(30 45 75 / 0.22);
+  --color-shadow-soft: rgb(30 45 75 / 0.14);
 }
 
 html,
@@ -95,6 +121,13 @@ body {
   }
 }
 
+/* Pencere tepsiye gizliyken hiçbir animasyon çalışmasın. */
+:root[data-hidden] *,
+:root[data-hidden] *::before,
+:root[data-hidden] *::after {
+  animation-play-state: paused !important;
+}
+
 /* Son tamamlanan indirmenin satırında çerçeveyi dolaşan ışık. */
 @property --border-angle {
   syntax: '<angle>';
@@ -117,44 +150,26 @@ body {
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   pointer-events: none;
-  animation: border-orbit 4s linear infinite;
+  /* @property animasyonu ana iş parçacığında çalışır; sonsuz olursa boştayken bile sürekli CPU/GPU harcar. */
+  /* 3 tur bitince ışık yarıda kesilmesin diye son turda solarak kaybolur (3 x 4 sn = 12 sn). */
+  animation:
+    border-orbit 4s linear 3,
+    orbit-fade 12s linear forwards;
+}
+@keyframes orbit-fade {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .latest-border::before {
     animation: none;
     background: var(--color-accent);
     opacity: 0.5;
-  }
-}
-
-/* Üzerine gelince çerçeveyi dolaşan ışık (Dock ve simge düğmeleri). Renk --orbit-color ile değişir. */
-.orbit-hover::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  padding: 2px;
-  border-radius: inherit;
-  background: conic-gradient(from var(--border-angle), transparent 0 65%, var(--orbit-color, var(--color-accent)) 100%);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 200ms ease-out;
-}
-.orbit-hover:hover::before {
-  opacity: 1;
-  animation: border-orbit 2.4s linear infinite;
-}
-/* Vurgu renkli zeminde ışık görünsün diye açık ton. */
-.orbit-light {
-  --orbit-color: rgb(255 255 255 / 0.9);
-}
-@media (prefers-reduced-motion: reduce) {
-  .orbit-hover:hover::before {
-    animation: none;
-    background: var(--orbit-color, var(--color-accent));
-    opacity: 0.45;
   }
 }
 
@@ -172,4 +187,10 @@ body {
   .page-in {
     animation: none;
   }
+}
+
+/* Ayar aramasından gidilen satır kısa süre vurgulanır. */
+.setting-found {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  border-radius: 12px;
 }

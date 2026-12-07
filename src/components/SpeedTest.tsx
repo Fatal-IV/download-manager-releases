@@ -77,7 +77,7 @@ export function SpeedTest() {
         <div className="text-sm font-medium">Hız testi</div>
         <p className="mt-0.5 text-xs text-mute">
           Aynı dosyayı 1, 4, 8 ve 16 bağlantıyla birkaç saniye indirip hızı ölçer; hiçbir şey diske
-          yazılmaz. Böylece bağlantı sayısının gerçekten işe yarayıp yaramadığını görürsün. Yaklaşık 40
+          yazılmaz. Böylece bağlantı sayısının gerçekten işe yarayıp yaramadığını görürsünüz. Yaklaşık 40
           saniye sürer.
         </p>
       </div>
@@ -93,13 +93,13 @@ export function SpeedTest() {
           disabled={running}
           placeholder="Test edilecek dosya adresi (en az 32 MB)"
           spellCheck={false}
-          className="h-10 min-w-0 flex-1 select-text rounded-xl border border-white/10 bg-black/20 px-3 text-xs outline-none transition-colors placeholder:text-mute/70 focus:border-accent disabled:opacity-60"
+          className="h-10 min-w-0 flex-1 select-text rounded-xl border border-edge bg-inset px-3 text-xs outline-none transition-colors placeholder:text-mute/70 focus:border-accent disabled:opacity-60"
         />
         {running ? (
           <button
             type="button"
             onClick={() => void api.cancelSpeedTest()}
-            className="h-10 shrink-0 rounded-xl bg-white/10 px-4 text-xs font-medium transition-colors hover:bg-white/15"
+            className="h-10 shrink-0 rounded-full bg-fill px-4 text-xs font-medium transition-colors hover:bg-fill-hover"
           >
             Durdur
           </button>
@@ -108,7 +108,7 @@ export function SpeedTest() {
             type="button"
             onClick={start}
             disabled={!/^https?:\/\//.test(url.trim())}
-            className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-white shadow-md shadow-accent/30 transition-all enabled:hover:brightness-110 enabled:active:scale-95 disabled:opacity-40"
+            className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-accent px-4 text-xs font-semibold text-on-accent shadow-md shadow-accent/30 transition-all enabled:hover:brightness-110 enabled:active:scale-95 disabled:opacity-40"
           >
             <Gauge size={14} /> Testi başlat
           </button>
@@ -118,7 +118,7 @@ export function SpeedTest() {
       {error && <p className="mt-2 px-1 text-xs text-bad">{error}</p>}
 
       {(running || Object.keys(rows).length > 0) && (
-        <div className="mt-3 space-y-1.5 rounded-2xl bg-black/20 p-3">
+        <div className="mt-3 space-y-1.5 rounded-2xl bg-inset p-3">
           {LEVELS.map((n) => {
             const r = rows[n]
             const state = r?.state
@@ -155,7 +155,7 @@ export function SpeedTest() {
       )}
 
       {rec && (
-        <div className="mt-3 rounded-2xl border border-white/10 bg-white/[0.04] p-3 text-xs">
+        <div className="mt-3 rounded-2xl border border-edge bg-fill-soft p-3 text-xs">
           <p className="text-mute">
             {rec.flat ? (
               <>
@@ -174,7 +174,7 @@ export function SpeedTest() {
             <button
               type="button"
               onClick={() => save({ connections: rec.best })}
-              className="mt-2 rounded-lg bg-accent px-3 py-1.5 font-semibold text-white transition-all hover:brightness-110 active:scale-95"
+              className="mt-2 rounded-full bg-accent px-3 py-1.5 font-semibold text-on-accent transition-all hover:brightness-110 active:scale-95"
             >
               {rec.best} bağlantıyı varsayılan yap
             </button>

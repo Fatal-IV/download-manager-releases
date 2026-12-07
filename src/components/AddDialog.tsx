@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ClipboardPaste, CornerDownLeft, Download, File, KeyRound, Link2, X } from 'lucide-react'
+import { ClipboardPaste, Download, File, KeyRound, Minus, Plus, X } from 'lucide-react'
 import clsx from 'clsx'
+import { api } from '../lib/api'
 import { filenameFromUrl } from '../lib/format'
 import { useStore } from '../store'
 
@@ -30,6 +31,11 @@ export function AddDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const { downloadDir, sortByCategory } = useStore((s) => s.settings)
+  const [defaultDir, setDefaultDir] = useState('')
+  useEffect(() => {
+    api.defaultDownloadDir().then(setDefaultDir).catch(() => {})
+  }, [])
 
   const parsed = useMemo(() => parseUrl(url.trim()), [url])
   const filename = parsed ? filenameFromUrl(parsed.href) : ''
@@ -74,159 +80,139 @@ export function AddDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const dashed =
+    'flex min-h-[42px] items-center justify-center gap-1.5 rounded-2xl border border-dashed border-edge-strong text-[13px] transition-colors hover:bg-fill'
+
   return (
     <div
-      className="dialog-overlay fixed inset-0 z-30 grid place-items-center bg-black/55 px-4 backdrop-blur-md"
+      className="dialog-overlay fixed inset-0 z-30 grid place-items-center bg-scrim p-4 backdrop-blur-md"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <form
         onSubmit={submit}
-        className="dialog-card w-[560px] max-w-full overflow-hidden rounded-[28px] border border-white/15 bg-panel/85 shadow-[0_24px_80px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-3xl backdrop-saturate-150"
+        aria-label="Yeni indirme"
+        className="dialog-card flex max-h-[calc(100vh-32px)] w-[760px] max-w-full flex-col overflow-hidden rounded-[32px] border border-edge bg-panel shadow-[0_24px_80px_var(--color-shadow-strong),inset_0_1px_0_var(--color-edge)]"
       >
-        {/* Başlık */}
-        <div className="flex items-center gap-3 px-6 pt-6">
-          <div className="grid h-11 w-11 place-items-center rounded-2xl bg-accent text-white shadow-lg shadow-accent/30">
-            <Download size={20} />
-          </div>
-          <div className="flex-1">
-            <h2 className="text-[17px] font-semibold leading-tight tracking-tight">Yeni indirme</h2>
-            <p className="text-xs text-mute">Bağlantıyı yapıştır, gerisini biz halledelim.</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Kapat"
-            className="grid h-9 w-9 place-items-center rounded-xl text-mute transition-colors hover:bg-white/10 hover:text-ink"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="space-y-5 px-6 pb-2 pt-5">
-          {/* URL alanı */}
-          <div>
-            <div
-              className={clsx(
-                'flex items-center gap-2 rounded-2xl border bg-black/20 pl-4 pr-1.5 transition-colors focus-within:border-accent',
-                url && !parsed ? 'border-bad/70' : 'border-white/10',
-              )}
-            >
-              <Link2 size={18} className="shrink-0 text-mute" />
-              <input
-                ref={inputRef}
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://ornek.com/dosya.zip"
-                spellCheck={false}
-                className="h-12 min-w-0 flex-1 select-text bg-transparent text-sm outline-none placeholder:text-mute/70"
-              />
-              <button
-                type="button"
-                onClick={paste}
-                className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-medium text-ink transition-colors hover:bg-white/15"
-              >
-                <ClipboardPaste size={14} /> Yapıştır
-              </button>
-            </div>
-            {error && <p className="mt-2 px-1 text-xs text-bad">{error}</p>}
-            {url && !parsed && (
-              <p className="mt-2 px-1 text-xs text-bad">Geçerli bir http(s) bağlantısı girin.</p>
-            )}
-          </div>
-
-          {/* Canlı önizleme */}
-          <div
-            className={clsx(
-              'flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] p-3 transition-opacity',
-              parsed ? 'opacity-100' : 'opacity-40',
-            )}
-          >
-            <div className="relative grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white/10 text-mute">
-              <File size={20} />
-              {ext && (
-                <span className="absolute -bottom-1.5 rounded-md bg-accent px-1 text-[9px] font-bold leading-4 text-white">
-                  {ext}
-                </span>
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium">{filename || 'Dosya adı burada görünecek'}</div>
-              <div className="truncate text-xs text-mute">{parsed ? parsed.host : 'Sunucu'}</div>
-            </div>
-          </div>
-
-          {/* Bağlantı sayısı */}
-          <div>
-            <div className="mb-2 flex items-baseline justify-between px-1">
-              <span className="text-xs font-medium text-mute">Paralel bağlantı</span>
-              <span className="text-xs text-mute">Sunucu reddederse otomatik azaltılır</span>
-            </div>
-            <div className="grid grid-cols-6 gap-1.5 rounded-2xl bg-black/20 p-1.5">
-              {CONNECTION_OPTIONS.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => setConnections(n)}
-                  aria-pressed={connections === n}
-                  className={clsx(
-                    'h-10 rounded-xl text-sm font-medium tabular-nums transition-all active:scale-95',
-                    connections === n
-                      ? 'bg-accent text-white shadow-md shadow-accent/30'
-                      : 'text-mute hover:bg-white/10 hover:text-ink',
-                  )}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Yansı adresleri */}
-          <div>
+        <div className="shrink-0 bg-accent/10 px-6 pb-5 pt-4">
+          <div className="flex items-center">
+            <h2 className="flex-1 text-[22px] font-semibold tracking-tight">Yeni indirme</h2>
             <button
               type="button"
-              onClick={() => setMirrorsOpen(!mirrorsOpen)}
-              className="flex items-center gap-1.5 px-1 text-xs font-medium text-mute transition-colors hover:text-ink"
+              onClick={onClose}
+              aria-label="Kapat"
+              className="grid h-9 w-9 place-items-center rounded-full border border-edge bg-fill transition-colors hover:bg-fill-hover"
             >
-              <ChevronDown size={14} className={clsx('transition-transform', mirrorsOpen && 'rotate-180')} />
-              Yansı adresleri (isteğe bağlı){mirrors.length > 0 && ` · ${mirrors.length}`}
+              <X size={17} />
             </button>
-            {mirrorsOpen && (
-              <>
+          </div>
+          <div
+            className={clsx(
+              'mt-3 flex items-center gap-2 rounded-full border bg-panel py-1.5 pl-5 pr-1.5 focus-within:border-accent',
+              url && !parsed ? 'border-bad' : 'border-edge-strong',
+            )}
+          >
+            <input
+              ref={inputRef}
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://ornek.com/dosya.zip"
+              aria-label="Dosya bağlantısı"
+              spellCheck={false}
+              className="h-10 min-w-0 flex-1 select-text bg-transparent text-sm outline-none placeholder:text-mute"
+            />
+            <button
+              type="button"
+              onClick={paste}
+              className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-fill px-4 text-[13px] font-semibold transition-colors hover:bg-fill-hover"
+            >
+              <ClipboardPaste size={14} /> Yapıştır
+            </button>
+          </div>
+          {error && <p className="mt-2 break-all px-2 text-xs text-bad">{error}</p>}
+          {url && !parsed && <p className="mt-2 px-2 text-xs text-bad">Geçerli bir http(s) bağlantısı girin.</p>}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div className="flex items-stretch gap-5">
+            <div className="flex w-[220px] shrink-0 flex-col items-center justify-center gap-2 rounded-3xl bg-accent/10 px-4 py-5 text-center">
+              <div
+                className={clsx(
+                  'flex h-28 w-24 items-end justify-center rounded-[20px] bg-accent pb-4 text-xl font-bold text-on-accent shadow-[0_14px_30px_var(--color-shadow-soft)]',
+                  !parsed && 'opacity-40',
+                )}
+              >
+                {ext || <File size={28} />}
+              </div>
+              <div className="mt-2 w-full break-words text-[15px] font-semibold">
+                <span className="line-clamp-3">{filename || 'Dosya adı burada görünecek'}</span>
+              </div>
+              <div className="w-full truncate text-xs text-mute">{parsed ? parsed.host : 'Sunucu'}</div>
+            </div>
+
+            <div className="flex min-w-0 flex-1 flex-col gap-3">
+              <div className="rounded-[18px] border border-edge px-4 py-3">
+                <div className="text-xs text-mute">Kaydedilecek klasör</div>
+                <div className="mt-0.5 break-all text-sm font-semibold">{downloadDir || defaultDir || '…'}</div>
+                {sortByCategory && <div className="text-xs text-mute">Türüne göre alt klasöre kaydedilir.</div>}
+              </div>
+              <div>
+                <div className="mb-1.5 px-1 text-xs text-mute" title="Sunucu reddederse otomatik azaltılır">
+                  Paralel bağlantı
+                </div>
+                <div className="grid grid-cols-6 gap-1 rounded-full bg-fill p-1">
+                  {CONNECTION_OPTIONS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setConnections(n)}
+                      aria-pressed={connections === n}
+                      className={clsx(
+                        'h-9 rounded-full text-[13px] font-semibold tabular-nums transition-colors',
+                        connections === n ? 'bg-accent text-on-accent' : 'text-mute hover:bg-fill hover:text-ink',
+                      )}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button type="button" onClick={() => setMirrorsOpen(!mirrorsOpen)} aria-expanded={mirrorsOpen} className={dashed}>
+                {mirrorsOpen ? <Minus size={14} /> : <Plus size={14} />}
+                Ek indirme adresi{mirrors.length > 0 && ` · ${mirrors.length}`}
+              </button>
+              <button type="button" onClick={() => setAdvancedOpen(!advancedOpen)} aria-expanded={advancedOpen} className={dashed}>
+                {advancedOpen ? <Minus size={14} /> : <Plus size={14} />}
+                Doğrulama ve giriş bilgisi
+              </button>
+            </div>
+          </div>
+
+          {mirrorsOpen && (
+            <div className="mt-3">
                 <textarea
                   value={mirrorText}
                   onChange={(e) => setMirrorText(e.target.value)}
-                  placeholder="Aynı dosyanın başka adresleri, her satıra bir tane"
+                  placeholder="Aynı dosyanın başka bir siteden de indirilebilen adresi, her satıra bir tane"
                   rows={3}
                   spellCheck={false}
-                  className="mt-2 w-full resize-none select-text rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-sm outline-none transition-colors placeholder:text-mute/70 focus:border-accent"
+                  className="mt-2 w-full resize-none select-text rounded-2xl border border-edge bg-inset px-4 py-3 text-sm outline-none transition-colors placeholder:text-mute/70 focus:border-accent"
                 />
                 <p className="mt-1.5 px-1 text-xs text-mute">
-                  Parçalar bu adreslere paylaştırılır. Boyutu farklı olan veya parça indirmeyi desteklemeyen
-                  adresler otomatik atlanır.
+                  Dosya birden fazla sitede duruyorsa buraya ekleyin; parçalar bu sitelere paylaştırılıp
+                  daha hızlı iner. Aynı dosya olmayan ya da parça indirmeyi desteklemeyen adresler otomatik atlanır.
                 </p>
-              </>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* Doğrulama ve kimlik bilgileri */}
-          <div>
-            <button
-              type="button"
-              onClick={() => setAdvancedOpen(!advancedOpen)}
-              className="flex items-center gap-1.5 px-1 text-xs font-medium text-mute transition-colors hover:text-ink"
-            >
-              <ChevronDown size={14} className={clsx('transition-transform', advancedOpen && 'rotate-180')} />
-              Doğrulama ve giriş bilgileri (isteğe bağlı)
-            </button>
-            {advancedOpen && (
+          {advancedOpen && (
+            <div className="mt-3">
               <div className="mt-2 space-y-2">
                 <input
                   value={sha256}
                   onChange={(e) => setSha256(e.target.value)}
                   placeholder="Beklenen SHA-256 (bitince dosyayla karşılaştırılır)"
                   spellCheck={false}
-                  className="h-11 w-full select-text rounded-2xl border border-white/10 bg-black/20 px-4 font-mono text-xs outline-none transition-colors placeholder:font-sans placeholder:text-mute/70 focus:border-accent"
+                  className="h-11 w-full select-text rounded-2xl border border-edge bg-inset px-4 font-mono text-xs outline-none transition-colors placeholder:font-sans placeholder:text-mute/70 focus:border-accent"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -235,7 +221,7 @@ export function AddDialog({ onClose }: { onClose: () => void }) {
                     placeholder="Kullanıcı adı"
                     autoComplete="off"
                     spellCheck={false}
-                    className="h-11 select-text rounded-2xl border border-white/10 bg-black/20 px-4 text-sm outline-none transition-colors placeholder:text-mute/70 focus:border-accent"
+                    className="h-11 select-text rounded-2xl border border-edge bg-inset px-4 text-sm outline-none transition-colors placeholder:text-mute/70 focus:border-accent"
                   />
                   <input
                     value={password}
@@ -243,7 +229,7 @@ export function AddDialog({ onClose }: { onClose: () => void }) {
                     placeholder="Parola"
                     type="password"
                     autoComplete="off"
-                    className="h-11 select-text rounded-2xl border border-white/10 bg-black/20 px-4 text-sm outline-none transition-colors placeholder:text-mute/70 focus:border-accent"
+                    className="h-11 select-text rounded-2xl border border-edge bg-inset px-4 text-sm outline-none transition-colors placeholder:text-mute/70 focus:border-accent"
                   />
                 </div>
                 <input
@@ -251,47 +237,30 @@ export function AddDialog({ onClose }: { onClose: () => void }) {
                   onChange={(e) => setCookie(e.target.value)}
                   placeholder="Çerez (ör. oturum=abc123; kullanici=1)"
                   spellCheck={false}
-                  className="h-11 w-full select-text rounded-2xl border border-white/10 bg-black/20 px-4 text-sm outline-none transition-colors placeholder:text-mute/70 focus:border-accent"
+                  className="h-11 w-full select-text rounded-2xl border border-edge bg-inset px-4 text-sm outline-none transition-colors placeholder:text-mute/70 focus:border-accent"
                 />
                 <p className="flex items-start gap-1.5 px-1 text-xs text-mute">
                   <KeyRound size={13} className="mt-0.5 shrink-0" />
                   <span>
                     Kullanıcı adı ve parola HTTP Basic kimlik doğrulaması olarak, çerez olduğu gibi yalnızca ana
-                    adrese gönderilir; yansı adreslerine gitmez. Bilgiler bu bilgisayarda, indirme kaydıyla
+                    adrese gönderilir; ek adreslere gitmez. Bilgiler bu bilgisayarda, indirme kaydıyla
                     birlikte saklanır.
                   </span>
                 </p>
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Alt çubuk */}
-        <div className="mt-4 flex items-center justify-between border-t border-white/10 bg-black/10 px-6 py-4">
-          <div className="hidden items-center gap-3 text-xs text-mute sm:flex">
-            <span className="flex items-center gap-1.5">
-              <kbd className="rounded-md border border-white/15 px-1.5 py-0.5 text-[10px]">Esc</kbd> kapat
-            </span>
-            <span className="flex items-center gap-1.5">
-              <CornerDownLeft size={12} /> indir
-            </span>
-          </div>
-          <div className="ml-auto flex gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl px-4 py-2.5 text-sm text-mute transition-colors hover:bg-white/10 hover:text-ink"
-            >
-              Vazgeç
-            </button>
-            <button
-              type="submit"
-              disabled={!parsed || busy}
-              className="flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-accent/30 transition-all enabled:hover:brightness-110 enabled:active:scale-95 disabled:opacity-40"
-            >
-              <Download size={16} /> İndir
-            </button>
-          </div>
+        <div className="shrink-0 px-6 pb-4">
+          <button
+            type="submit"
+            disabled={!parsed || busy}
+            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-full bg-accent text-base font-semibold text-on-accent transition-all enabled:hover:brightness-110 enabled:active:scale-[0.99] disabled:opacity-40"
+          >
+            <Download size={18} /> İndir
+          </button>
+          <p className="mt-2 text-center text-xs text-mute">Esc kapatır</p>
         </div>
       </form>
     </div>

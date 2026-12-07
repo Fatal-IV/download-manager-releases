@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Inbox, Search, X } from 'lucide-react'
+import { listen } from '@tauri-apps/api/event'
 import { AddDialog } from './components/AddDialog'
 import { DownloadRow } from './components/DownloadRow'
 import { Dock } from './components/Dock'
+import { FocusPanel } from './components/FocusPanel'
 import { NotificationPanel } from './components/NotificationPanel'
 import { Toasts } from './components/Toasts'
 import { SettingsDialog } from './components/SettingsDialog'
 import { UpdateBanner } from './components/UpdateBanner'
 import { WhatsNewDialog } from './components/WhatsNewDialog'
+import { pickFocus } from './lib/focus'
 import { startUpdateChecks, takeWhatsNew, type WhatsNew } from './lib/updater'
 import { useStore } from './store'
 import { CATEGORIES, type Download, type Filter, type SortKey } from './types'
@@ -55,6 +58,17 @@ export default function App() {
 
   useEffect(() => init(), [init])
 
+  // Pencere tepsiye gizlenince animasyonları durdur (WebView2 gizliyken de çizmeye devam edebiliyor).
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return
+    const root = document.documentElement
+    const off = listen<boolean>('window-visibility', (e) => {
+      if (e.payload) delete root.dataset.hidden
+      else root.dataset.hidden = ''
+    })
+    return () => void off.then((fn) => fn())
+  }, [])
+
   // Bildirimden gidilen indirme: tür süzgecini kaldır, satırı ortala ve 2 sn vurgula.
   const focusId = useStore((s) => s.focusId)
   const clearFocus = useStore((s) => s.clearFocus)
@@ -97,6 +111,9 @@ export default function App() {
     .filter((d) => !category || d.category === category)
     .filter((d) => !needle || d.filename.toLocaleLowerCase('tr').includes(needle) || d.url.toLowerCase().includes(needle))
     .sort(compare(sort))
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const focus = pickFocus(visible, selectedId, filter)
+  const rest = visible.filter((d) => d.id !== focus?.id)
   const totalSpeed = all.reduce((sum, d) => sum + d.speed, 0)
 
   return (
@@ -106,11 +123,13 @@ export default function App() {
       {/* İçerik dock'un arkasından kayar; cam efekti bu sayede görünür. */}
       <main className="h-full overflow-y-auto px-6 pb-8 pt-28">
         <div className="mx-auto max-w-4xl">
-          <header className="mb-5 flex flex-wrap items-center gap-3">
+          {focus && <FocusPanel d={focus} />}
+
+          <header className="mb-3 flex flex-wrap items-center gap-3">
             <h1 className="mr-auto text-lg font-semibold tracking-tight">
               {filter === 'all' ? 'Tüm indirmeler' : filter === 'active' ? 'Devam edenler' : 'Tamamlananlar'}
             </h1>
-            <label className="flex h-9 w-56 items-center gap-2 rounded-xl border border-line bg-panel px-3 text-sm focus-within:border-accent/60">
+            <label className="flex h-9 w-56 items-center gap-2 rounded-full border border-edge bg-panel px-3 text-sm focus-within:border-accent/60">
               <Search size={15} className="shrink-0 text-mute" />
               <input
                 value={query}
@@ -129,7 +148,7 @@ export default function App() {
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               aria-label="Türe göre süz"
-              className="h-9 rounded-xl border border-line bg-panel px-3 text-sm outline-none focus:border-accent/60"
+              className="h-9 rounded-full border border-edge bg-panel px-3 text-sm outline-none focus:border-accent/60"
             >
               <option value="">Tüm türler</option>
               {CATEGORIES.map((c) => (
@@ -142,7 +161,7 @@ export default function App() {
               value={sort}
               onChange={(e) => setSort(e.target.value as SortKey)}
               aria-label="Sırala"
-              className="h-9 rounded-xl border border-line bg-panel px-3 text-sm outline-none focus:border-accent/60"
+              className="h-9 rounded-full border border-edge bg-panel px-3 text-sm outline-none focus:border-accent/60"
             >
               {SORTS.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -166,8 +185,12 @@ export default function App() {
             </div>
           ) : (
             <div className="flex flex-col gap-3">
-              {visible.map((d) => (
-                <DownloadRow key={d.id} d={d} />
+              {rest.map((d) => (
+                <DownloadRow
+                  key={d.id}
+                  d={d}
+                  onSelect={d.status === 'downloading' && filter !== 'completed' ? () => setSelectedId(d.id) : undefined}
+                />
               ))}
             </div>
           )}

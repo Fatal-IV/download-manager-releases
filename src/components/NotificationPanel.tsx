@@ -46,7 +46,7 @@ export function NotificationPanel() {
     <section
       data-notification-panel
       aria-label="Bildirimler"
-      className="fixed right-4 top-[92px] z-30 flex max-h-[70vh] w-[min(400px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-[0_12px_40px_rgba(0,0,0,0.35)]"
+      className="fixed right-4 top-[92px] z-30 flex max-h-[70vh] w-[min(400px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-line bg-panel shadow-[0_12px_40px_var(--color-shadow-soft)]"
     >
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
         <h2 className="mr-auto text-sm font-semibold">Bildirimler</h2>
@@ -54,7 +54,7 @@ export function NotificationPanel() {
           type="button"
           onClick={markAllRead}
           disabled={unread === 0}
-          className="rounded-lg px-2 py-1 text-xs text-accent hover:bg-raised disabled:pointer-events-none disabled:opacity-40"
+          className="rounded-full px-2 py-1 text-xs text-accent hover:bg-raised disabled:pointer-events-none disabled:opacity-40"
         >
           Tümünü okundu olarak işaretle
         </button>
@@ -62,7 +62,7 @@ export function NotificationPanel() {
           type="button"
           onClick={clearAll}
           disabled={items.length === 0}
-          className="rounded-lg px-2 py-1 text-xs text-mute hover:bg-raised hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+          className="rounded-full px-2 py-1 text-xs text-mute hover:bg-raised hover:text-ink disabled:pointer-events-none disabled:opacity-40"
         >
           Tümünü temizle
         </button>
@@ -117,7 +117,7 @@ function Row({
   }
 
   return (
-    <li className={clsx('flex gap-3 px-4 py-3', !n.read && 'bg-white/[0.04]')}>
+    <li className={clsx('flex gap-3 px-4 py-3', !n.read && 'bg-fill-soft')}>
       <Icon size={18} className={clsx('mt-0.5 shrink-0', tone)} />
       <div className="min-w-0 flex-1">
         <button type="button" onClick={onOpen} className="block w-full text-left">
@@ -129,13 +129,13 @@ function Row({
         </button>
         {digest && (
           <div className="mt-1.5 flex items-start gap-2">
-            <code className="min-w-0 flex-1 select-text break-all rounded-lg bg-black/20 px-2 py-1 font-mono text-[11px] leading-4">
+            <code className="min-w-0 flex-1 select-text break-all rounded-lg bg-inset px-2 py-1 font-mono text-[11px] leading-4">
               {digest}
             </code>
             <button
               type="button"
               onClick={copy}
-              className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs text-accent hover:bg-raised"
+              className="flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs text-accent hover:bg-raised"
             >
               {copied ? <Check size={12} /> : <Copy size={12} />}
               {copied ? 'Kopyalandı' : 'Kopyala'}
@@ -157,7 +157,7 @@ function Row({
         onClick={onRemove}
         title="Sil"
         aria-label="Bildirimi sil"
-        className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-mute hover:bg-raised hover:text-ink"
+        className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-mute hover:bg-raised hover:text-ink"
       >
         <Trash2 size={14} />
       </button>

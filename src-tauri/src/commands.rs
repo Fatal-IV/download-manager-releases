@@ -157,12 +157,25 @@ pub fn open_download(m: State<'_, Manager>, id: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Gezgin'in `/select,"yol"` argümanı. Yalnızca yol tırnaklanmalıdır: Rust boşluklu bir argümanın
+/// tamamını (`"/select,C: b"`) tırnaklar, Gezgin bunu çözemeyip Belgeler klasörünü açar.
+fn explorer_select_arg(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    format!("/select,\"{}\"", text.trim_start_matches(r"\?\"))
+}
+
 /// Dosyayı Gezgin'de seçili gösterir.
 #[tauri::command]
 pub fn reveal_download(m: State<'_, Manager>, id: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
     let p = m.file_path(&id).ok_or("Dosya bulunamadı")?;
+    // Dosya henüz yoksa (silinmiş ya da `.part` taşınmış) klasörünü açarız.
+    if !p.exists() {
+        let dir = p.parent().ok_or("Klasör bulunamadı")?;
+        return std::process::Command::new("explorer").arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string());
+    }
     std::process::Command::new("explorer")
-        .arg(format!("/select,{}", p.display()))
+        .raw_arg(explorer_select_arg(&p))
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -197,6 +210,12 @@ pub fn open_extension_folder(app: AppHandle) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Sürüm geçmişi: GitHub release notları, yeniden eskiye.
+#[tauri::command]
+pub async fn release_history() -> Result<Vec<crate::releases::ReleaseDto>, String> {
+    crate::releases::fetch().await
 }
 
 /// Bağlantı sayısı hız testi. Canlı sonuçlar `speedtest-update` olayıyla gelir, nihai liste döner.
@@ -257,4 +276,21 @@ pub fn delete_notification(m: State<'_, Manager>, id: i64) {
 #[tauri::command]
 pub fn clear_notifications(m: State<'_, Manager>) {
     m.clear_notifications();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn explorer_select_arg_quotes_only_the_path_so_spaces_survive() {
+        let a = explorer_select_arg(Path::new(r"C:\Users\x\Downloads\V for Vendetta [id], ek.mp4"));
+        assert_eq!(a, r#"/select,"C:\Users\x\Downloads\V for Vendetta [id], ek.mp4""#);
+    }
+
+    #[test]
+    fn explorer_select_arg_strips_verbatim_prefix() {
+        assert_eq!(explorer_select_arg(Path::new(r"\?\C:\a b\c.mp4")), r#"/select,"C:\a b\c.mp4""#);
+    }
 }

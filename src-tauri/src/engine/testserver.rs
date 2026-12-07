@@ -37,6 +37,11 @@ pub struct Cfg {
     /// 0 değilse dosyanın başından (`start == 0`) başlayan gerçek indirme isteği her 64 KiB arasında
     /// bu kadar bekler; diğer bağlantılar `throttle_ms` hızında kalır (tek yavaş parça simülasyonu).
     pub slow_first_ms: u64,
+    /// İlk N isteğe (probe dahil) `Retry-After`'sız 429 döner; ardından normal çalışır.
+    pub reject_first: usize,
+    /// `(en çok istek, pencere ms)`: pencere içinde bundan fazla istek (probe dahil) 429 alır.
+    /// Bazı CDN'lerin IP başına istek sınırını taklit eder.
+    pub rate_limit: Option<(usize, u64)>,
 }
 
 impl Default for Cfg {
@@ -50,6 +55,8 @@ impl Default for Cfg {
             unknown_length: false,
             max_concurrent: 0,
             slow_first_ms: 0,
+            reject_first: 0,
+            rate_limit: None,
         }
     }
 }
@@ -58,6 +65,8 @@ struct AppState {
     cfg: Cfg,
     data: Vec<u8>,
     failed: AtomicUsize,
+    seen: AtomicUsize,
+    recent: std::sync::Mutex<Vec<std::time::Instant>>,
     active: AtomicUsize,
     /// Tüm sunucu ömrü boyunca görülen en yüksek eşzamanlı bağlantı sayısı.
     peak: AtomicUsize,
@@ -78,13 +87,18 @@ pub struct TestServer {
 }
 
 impl TestServer {
+    /// Sunucuya ulaşan toplam istek sayısı (reddedilenler dahil).
+    pub fn requests(&self) -> usize {
+        self.state.seen.load(Ordering::SeqCst)
+    }
+
     pub fn peak_concurrent(&self) -> usize {
         self.state.peak.load(Ordering::SeqCst)
     }
 }
 
 pub async fn spawn(cfg: Cfg) -> TestServer {
-    let state = Arc::new(AppState { data: pattern(cfg.total), cfg, failed: AtomicUsize::new(0), active: AtomicUsize::new(0), peak: AtomicUsize::new(0) });
+    let state = Arc::new(AppState { data: pattern(cfg.total), cfg, failed: AtomicUsize::new(0), seen: AtomicUsize::new(0), recent: Default::default(), active: AtomicUsize::new(0), peak: AtomicUsize::new(0) });
     let shared = state.clone();
     let app = Router::new().route("/file", get(handler)).with_state(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -108,6 +122,20 @@ async fn handler(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Respons
     let cfg = &st.cfg;
     if let Some(code) = cfg.status_override {
         return Response::builder().status(code).body(Body::empty()).unwrap();
+    }
+
+    let too_many = || Response::builder().status(StatusCode::TOO_MANY_REQUESTS).body(Body::empty()).unwrap();
+    if st.seen.fetch_add(1, Ordering::SeqCst) < cfg.reject_first {
+        return too_many();
+    }
+    if let Some((max, window_ms)) = cfg.rate_limit {
+        let now = std::time::Instant::now();
+        let mut recent = st.recent.lock().unwrap();
+        recent.retain(|t| now.duration_since(*t) < Duration::from_millis(window_ms));
+        if recent.len() >= max {
+            return too_many();
+        }
+        recent.push(now);
     }
 
     let range = if cfg.ranges && cfg.total > 0 { parse_range(&headers, cfg.total) } else { None };

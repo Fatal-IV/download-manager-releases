@@ -1,28 +1,19 @@
-import { useRef, useState } from 'react'
-import { Bell, CheckCircle2, Download as DownloadIcon, ListChecks, Moon, Plus, Settings, Sun } from 'lucide-react'
+import { WindowControls } from './TitleBar'
+import { Bell, Download as DownloadIcon, Moon, Plus, Settings, Sun } from 'lucide-react'
 import clsx from 'clsx'
 import { badgeText, formatSpeed } from '../lib/format'
 import { useStore } from '../store'
 import type { Filter } from '../types'
 
-const BASE = 44 // düğme yüksekliği (px)
-const MAX_SCALE = 1.25
-const SIGMA = 90 // büyütmenin imleçten yayılma genişliği (px)
-
-const FILTERS: { id: Filter; label: string; icon: typeof ListChecks }[] = [
-  { id: 'all', label: 'Tüm indirmeler', icon: ListChecks },
-  { id: 'active', label: 'Devam edenler', icon: DownloadIcon },
-  { id: 'completed', label: 'Tamamlananlar', icon: CheckCircle2 },
+const FILTERS: { id: Filter; short: string; label: string }[] = [
+  { id: 'all', short: 'Tümü', label: 'Tüm indirmeler' },
+  { id: 'active', short: 'Devam eden', label: 'Devam edenler' },
+  { id: 'completed', short: 'Biten', label: 'Tamamlananlar' },
 ]
 
-interface Item {
-  key: string
-  label: string
-  icon: typeof ListChecks
-  onClick: () => void
-  active?: boolean
-  count?: number
-}
+const round =
+  'relative grid h-10 w-10 shrink-0 place-items-center rounded-full border border-edge transition-transform active:scale-95'
+const idle = 'bg-fill text-ink hover:bg-fill-hover'
 
 export function Dock({ counts, onAdd, speed }: { counts: Record<Filter, number>; onAdd: () => void; speed: number }) {
   const filter = useStore((s) => s.filter)
@@ -35,119 +26,49 @@ export function Dock({ counts, onAdd, speed }: { counts: Record<Filter, number>;
   const settingsOpen = useStore((s) => s.settingsOpen)
   const toggleSettings = useStore((s) => s.toggleSettings)
 
-  const items: Item[] = FILTERS.map<Item>((f) => ({
-    key: f.id,
-    label: f.label,
-    icon: f.icon,
-    count: counts[f.id],
-    active: filter === f.id,
-    onClick: () => setFilter(f.id),
-  }))
-
-  const group = useRef<HTMLDivElement>(null)
-  const cells = useRef<(HTMLDivElement | null)[]>([])
-  const [scales, setScales] = useState<number[]>([])
-  const [widths, setWidths] = useState<number[]>([])
-
-  // Düzen sabit kalır (ölçüm offsetLeft/offsetWidth ile, dönüşümlerden etkilenmez);
-  // büyüme yalnızca transform ile yapılır, komşular kayarak yer açar.
-  function onMove(e: React.MouseEvent<HTMLElement>) {
-    if (!group.current) return
-    const x = e.clientX - group.current.getBoundingClientRect().left
-    const w: number[] = []
-    const s = items.map((_, i) => {
-      const el = cells.current[i]
-      w[i] = el?.offsetWidth ?? BASE
-      if (!el) return 1
-      const d = x - (el.offsetLeft + el.offsetWidth / 2)
-      return 1 + (MAX_SCALE - 1) * Math.exp(-(d * d) / (2 * SIGMA * SIGMA))
-    })
-    setWidths(w)
-    setScales(s)
-  }
-
-  function onLeave() {
-    setScales(items.map(() => 1))
-  }
-
-  const scaleOf = (i: number) => scales[i] ?? 1
-  const extra = items.map((_, i) => (widths[i] ?? BASE) * (scaleOf(i) - 1))
-  const totalExtra = extra.reduce((a, b) => a + b, 0)
-  const resting = items.every((_, i) => scaleOf(i) === 1)
-
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-20 px-4">
       <nav
-        onMouseMove={onMove}
-        onMouseLeave={onLeave}
-        className="orbit-hover pointer-events-auto relative grid h-[66px] w-full grid-cols-[1fr_auto_1fr] items-center rounded-[26px] border border-white/25 bg-white/[0.07] px-5 shadow-[0_12px_40px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.35),inset_0_-1px_0_rgba(255,255,255,0.08)] backdrop-blur-3xl backdrop-brightness-110 backdrop-saturate-200"
+        data-tauri-drag-region
+        className="pointer-events-auto flex h-16 w-full items-center gap-3 rounded-full border border-edge-strong bg-dock px-3 shadow-[0_12px_32px_var(--color-shadow-soft),inset_0_1px_0_var(--color-edge)] backdrop-blur-3xl backdrop-saturate-200"
       >
-        <div className="flex items-center gap-2.5">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-accent text-white shadow-md">
+        <div data-tauri-drag-region className="flex shrink-0 items-center gap-2.5">
+          <div className="grid h-10 w-10 place-items-center rounded-full bg-accent text-on-accent">
             <DownloadIcon size={18} />
           </div>
-          <span className="hidden text-[15px] font-semibold tracking-tight xl:inline">
-            İndirme Yöneticisi
-          </span>
+          <span className="hidden text-[15px] font-semibold tracking-tight min-[1360px]:inline">İndirme Yöneticisi</span>
         </div>
 
-        <div ref={group} className="relative flex items-center gap-2">
-          {items.map((it, i) => {
-            const before = extra.slice(0, i).reduce((a, b) => a + b, 0)
-            const shift = before + extra[i] / 2 - totalExtra / 2
-            const Icon = it.icon
-            return (
-              <div key={it.key} className="flex items-center gap-2">
-                <div
-                  ref={(el) => {
-                    cells.current[i] = el
-                  }}
-                  className="relative"
-                  style={{ height: BASE }}
-                >
-                  <button
-                    onClick={it.onClick}
-                    aria-pressed={it.active}
-                    className={clsx(
-                      'orbit-hover relative flex h-full items-center gap-2 whitespace-nowrap rounded-[14px] px-3.5 text-sm font-medium shadow-md will-change-transform',
-                      it.active
-                        ? 'orbit-light bg-accent text-white'
-                        : 'bg-white/10 text-ink hover:bg-white/15',
-                    )}
-                    style={{
-                      transform: `translateX(${shift}px) scale(${scaleOf(i)})`,
-                      transition: resting ? 'transform 200ms cubic-bezier(.2,.8,.2,1)' : 'none',
-                    }}
-                  >
-                    <Icon size={18} />
-                    <span>{it.label}</span>
-                    {it.count !== undefined && (
-                      <span className="rounded-full bg-black/25 px-1.5 text-xs leading-5 tabular-nums">
-                        {it.count}
-                      </span>
-                    )}
-                  </button>
-
-                  {it.active && (
-                    <span className="pointer-events-none absolute -bottom-[9px] left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-ink/80" />
-                  )}
-                </div>
-              </div>
-            )
-          })}
+        <div className="flex shrink-0 gap-1 rounded-full bg-fill p-1">
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setFilter(f.id)}
+              aria-pressed={filter === f.id}
+              aria-label={`${f.label}, ${counts[f.id]}`}
+              className={clsx(
+                'flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] transition-colors',
+                filter === f.id ? 'bg-panel font-semibold text-ink shadow-sm' : 'text-mute hover:text-ink',
+              )}
+            >
+              {f.short}
+              <span className="tabular-nums">{counts[f.id]}</span>
+            </button>
+          ))}
         </div>
 
-        <div className="flex items-center gap-3 justify-self-end">
-          <span className="text-xs tabular-nums text-mute">
+        <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          <span data-tauri-drag-region className="min-w-0 truncate text-xs tabular-nums text-mute">
             {speed > 0 ? `↓ ${formatSpeed(speed)}` : 'Boşta'}
           </span>
           <button
             onClick={onAdd}
             title="Yeni indirme"
             aria-label="Yeni indirme"
-            className="orbit-hover orbit-light relative grid h-11 w-11 place-items-center rounded-[14px] bg-accent text-white shadow-md transition-transform hover:scale-105 active:scale-95"
+            className="flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-full bg-accent text-sm font-semibold text-on-accent transition-transform active:scale-95 xl:px-4"
           >
-            <Plus size={20} />
+            <Plus size={18} />
+            <span className="hidden xl:inline">Yeni indirme</span>
           </button>
           <button
             onClick={() => setPanelOpen(!panelOpen)}
@@ -155,38 +76,33 @@ export function Dock({ counts, onAdd, speed }: { counts: Record<Filter, number>;
             aria-label={unread > 0 ? `Bildirimler, ${unread} okunmamış` : 'Bildirimler'}
             aria-expanded={panelOpen}
             data-notification-bell
-            className={clsx(
-              'orbit-hover relative grid h-11 w-11 place-items-center rounded-[14px] text-ink shadow-md transition-transform hover:scale-105 active:scale-95',
-              panelOpen ? 'orbit-light bg-accent text-white' : 'bg-white/10 hover:bg-white/15',
-            )}
+            className={clsx(round, panelOpen ? 'bg-accent text-on-accent' : idle)}
           >
-            <Bell size={18} />
+            <Bell size={17} />
             {unread > 0 && (
-              <span className="absolute -right-1 -top-1 grid min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-[18px] text-white ring-2 ring-black/30">
+              <span className="absolute -right-1 -top-1 grid min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-[18px] text-on-accent ring-2 ring-bg">
                 {badgeText(unread)}
               </span>
             )}
+          </button>
+          <button
+            onClick={toggleTheme}
+            title={theme === 'dark' ? 'Açık tema' : 'Koyu tema'}
+            aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}
+            className={clsx(round, idle)}
+          >
+            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
           </button>
           <button
             onClick={toggleSettings}
             title="Ayarlar"
             aria-label="Ayarlar"
             aria-pressed={settingsOpen}
-            className={clsx(
-              'orbit-hover relative grid h-11 w-11 place-items-center rounded-[14px] shadow-md transition-transform hover:scale-105 active:scale-95',
-              settingsOpen ? 'orbit-light bg-accent text-white' : 'bg-white/10 text-ink hover:bg-white/15',
-            )}
+            className={clsx(round, settingsOpen ? 'bg-accent text-on-accent' : idle)}
           >
-            <Settings size={18} />
+            <Settings size={17} />
           </button>
-          <button
-            onClick={toggleTheme}
-            title={theme === 'dark' ? 'Açık tema' : 'Koyu tema'}
-            aria-label={theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}
-            className="orbit-hover relative grid h-11 w-11 place-items-center rounded-[14px] bg-white/10 text-ink shadow-md transition-transform hover:scale-105 hover:bg-white/15 active:scale-95"
-          >
-            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-          </button>
+          <WindowControls />
         </div>
       </nav>
     </div>

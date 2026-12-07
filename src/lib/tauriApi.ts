@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { Api, AppNotification, Download, Settings, SpeedUpdate } from '../types'
+import type { Api, AppNotification, Download, ReleaseInfo, Settings, SpeedUpdate } from '../types'
 
 /** Rust motoruna Tauri komutları ve olayları üzerinden bağlanır. */
 export function createTauriApi(): Api {
@@ -33,6 +33,7 @@ export function createTauriApi(): Api {
     reveal: (id) => invoke('reveal_download', { id }),
     extensionPath: () => invoke<string | null>('extension_path'),
     openExtensionFolder: () => invoke('open_extension_folder'),
+    releaseHistory: () => invoke<ReleaseInfo[]>('release_history'),
     hash: (id) => invoke('hash_download', { id }),
     scan: (id) => invoke('scan_download', { id }),
     listNotifications: () => invoke<AppNotification[]>('list_notifications'),

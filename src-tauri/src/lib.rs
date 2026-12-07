@@ -3,6 +3,7 @@ pub mod commands;
 pub mod engine;
 pub mod manager;
 pub mod notifications;
+pub mod releases;
 pub mod server;
 pub mod speedtest;
 pub mod verify;
@@ -64,6 +65,7 @@ fn show_main_window(app: &AppHandle) {
     }
     let _ = w.unminimize();
     let _ = w.show();
+    let _ = w.emit("window-visibility", true);
     let _ = w.set_focus();
   }
 }
@@ -85,6 +87,8 @@ pub fn run() {
       if let WindowEvent::CloseRequested { api, .. } = event {
         api.prevent_close();
         let _ = window.hide();
+        // Gizlenen pencerede WebView2 kendini görünür sanıp animasyon çizmeye devam eder; arayüze haber ver.
+        let _ = window.emit("window-visibility", false);
       }
     })
     .setup(|app| {
@@ -178,6 +182,7 @@ pub fn run() {
       commands::reveal_download,
       commands::extension_path,
       commands::open_extension_folder,
+      commands::release_history,
       commands::hash_download,
       commands::video_prepare,
       commands::add_video,

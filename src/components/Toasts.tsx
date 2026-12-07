@@ -45,7 +45,7 @@ function Toast({ n }: { n: AppNotification }) {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       className={clsx(
-        'toast-in pointer-events-auto flex items-start gap-3 rounded-2xl border bg-panel p-3 shadow-[0_12px_40px_rgba(0,0,0,0.35)]',
+        'toast-in pointer-events-auto flex items-start gap-3 rounded-[20px] border bg-panel p-3 shadow-[0_12px_40px_var(--color-shadow-soft)]',
         n.level === 'danger' ? 'border-bad/60' : 'border-line',
       )}
     >
@@ -59,7 +59,7 @@ function Toast({ n }: { n: AppNotification }) {
         type="button"
         onClick={() => dismiss(n.id)}
         aria-label="Kapat"
-        className="grid h-6 w-6 shrink-0 place-items-center rounded-lg text-mute hover:bg-raised hover:text-ink"
+        className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-mute hover:bg-raised hover:text-ink"
       >
         <X size={14} />
       </button>

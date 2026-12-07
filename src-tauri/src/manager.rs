@@ -16,7 +16,7 @@ use crate::category;
 use crate::notifications::{self, Kind as NotifKind, NotificationDto};
 use crate::verify;
 use crate::video::{self, RunOutcome, RunSpec, Tools};
-use crate::engine::{self, filename, JobSpec, JobState, Limiter, Outcome, RunResult, SegMeta, Segment};
+use crate::engine::{self, filename, ConnSummary, JobSpec, JobState, Limiter, Outcome, RunResult, SegMeta, Segment};
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -52,6 +52,8 @@ pub struct DownloadDto {
     pub error: Option<String>,
     pub added_at: u64,
     pub segments: Vec<SegmentDto>,
+    /// Sunucu parçalamayı desteklemediği için tek bağlantıyla inen indirme.
+    pub single_connection: bool,
     /// Dosya türüne göre kategori (Video, Belgeler, ...).
     pub category: &'static str,
     /// Uygulamanın kendisi duraklattıysa nedeni: "network" (ağ yok) ya da "schedule" (zamanlayıcı).
@@ -63,6 +65,49 @@ pub struct DownloadDto {
     /// Virüs taraması: "scanning" | "clean" | "threat" | "error".
     pub scan: Option<String>,
     pub kind: Kind,
+    /// Video indirmesinde eş zamanlı iş parçacığı sayısı ve parça ilerlemesi; yalnızca parçalı akışta.
+    pub video_fragments: Option<FragmentsDto>,
+    /// Video indirmesinin sunucu ayrıntıları (indirirken ve bittikten sonra).
+    pub video_server: Option<VideoServerDto>,
+    /// Sunucu istek sınırı (429) koyduğu için indirme bekliyor.
+    pub rate_limited: bool,
+    /// Parçaların hangi sunuculara bölündüğünün kalıcı özeti; bitmiş indirmede de görülür.
+    pub conn: Option<ConnSummaryDto>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnSummaryDto {
+    pub segments: u32,
+    pub partial: u32,
+    pub sources: u32,
+    pub hosts: Vec<HostDto>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct HostDto {
+    pub host: String,
+    pub segments: u32,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoServerDto {
+    pub host: String,
+    pub workers: u32,
+    pub throttled: u64,
+    /// Şu anki akışın sırası (1'den); bilinmiyorsa 0.
+    pub stream: u32,
+    /// Toplam akış sayısı; bilinmiyorsa 0.
+    pub streams: u32,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct FragmentsDto {
+    pub current: u64,
+    pub total: u64,
+    pub workers: u32,
 }
 
 /// Bir parçanın boyutu ve indirilen miktarı.
@@ -91,6 +136,8 @@ pub struct Settings {
     pub connections: u32,
     /// Sunucu birden fazla IP'ye çözülüyorsa bağlantıları bunlara dağıt.
     pub spread_ips: bool,
+    /// Bağlantıların en fazla kaç farklı sunucuya (IP) bölüneceği.
+    pub spread_count: u32,
     /// Yeni indirmelerin kaydedileceği klasör; boşsa varsayılan İndirilenler klasörü.
     pub download_dir: String,
     /// Aynı anda çalışabilecek indirme sayısı; fazlası sırada bekler.
@@ -120,6 +167,7 @@ impl Default for Settings {
         Self {
             connections: 8,
             spread_ips: true,
+            spread_count: 2,
             download_dir: String::new(),
             max_concurrent: 3,
             speed_limit_kbps: 0,
@@ -215,17 +263,34 @@ struct Job {
     last_bytes: u64,
     last_persist: Instant,
     meta: Vec<SegMeta>,
+    /// Yoklama ya da bir parça 429 yüzünden bekliyor.
+    rate_limited: bool,
+    /// Video indirmesinde yt-dlp'nin bildirdiği (şu anki parça, toplam parça).
+    fragments: Option<(u64, u64)>,
+    /// Video indirmesinde yt-dlp çıktısından toplanan sunucu/akış bilgisi.
+    video: VideoStats,
+}
+
+#[derive(Debug, Default, Clone)]
+struct VideoStats {
+    /// HTTP 429 yanıtı sayısı.
+    throttled: u64,
+    /// Toplam akış sayısı (görüntü+ses ayrıysa 2); 0 = bilinmiyor.
+    streams: u32,
+    /// Başlayan akış sayısı (şu anki akışın sırası).
+    started: u32,
 }
 
 impl Job {
     fn new(rec: Record, cancel: Option<CancellationToken>) -> Self {
         let last_bytes = rec.downloaded;
-        Job { rec, cancel, speed: 0.0, last_tick: Instant::now(), last_bytes, last_persist: Instant::now(), meta: Vec::new() }
+        Job { rec, cancel, speed: 0.0, last_tick: Instant::now(), last_bytes, last_persist: Instant::now(), meta: Vec::new(), rate_limited: false, fragments: None, video: VideoStats::default() }
     }
 
     fn dto(&self) -> DownloadDto {
         let r = &self.rec;
         DownloadDto {
+            rate_limited: self.rate_limited && r.status == Status::Downloading,
             id: r.id.clone(),
             url: r.url.clone(),
             filename: r.filename.clone(),
@@ -260,6 +325,8 @@ impl Job {
                     .collect(),
                 _ => Vec::new(),
             },
+            single_connection: r.kind == Kind::Http
+                && r.state.as_ref().is_some_and(|s| !s.accepts_ranges || s.segments.len() <= 1),
             category: category::of(&r.filename),
             auto_paused: r.auto_paused.clone(),
             sha256: r.sha256.clone(),
@@ -269,6 +336,26 @@ impl Job {
             },
             scan: r.scan.clone(),
             kind: r.kind,
+            video_fragments: match (r.kind, r.status, self.fragments) {
+                (Kind::Video, Status::Downloading, Some((current, total))) => {
+                    Some(FragmentsDto { current, total, workers: video::CONCURRENT_FRAGMENTS })
+                }
+                _ => None,
+            },
+            video_server: (r.kind == Kind::Video && matches!(r.status, Status::Downloading | Status::Completed) && self.video.started > 0)
+                .then(|| VideoServerDto {
+                    host: r.url.split("://").nth(1).and_then(|h| h.split(['/', ':']).next()).unwrap_or_default().to_string(),
+                    workers: video::CONCURRENT_FRAGMENTS,
+                    throttled: self.video.throttled,
+                    stream: self.video.started.min(self.video.streams.max(self.video.started)),
+                    streams: self.video.streams,
+                }),
+            conn: r.state.as_ref().and_then(|s| s.conn.as_ref()).map(|c| ConnSummaryDto {
+                segments: c.segments,
+                partial: c.partial,
+                sources: c.sources,
+                hosts: c.hosts.iter().map(|h| HostDto { host: h.host.clone(), segments: h.segments }).collect(),
+            }),
         }
     }
 }
@@ -315,6 +402,18 @@ struct Sched {
 
 #[derive(Clone)]
 pub struct Manager(Arc<Inner>);
+
+/// `github.com/sahip/repo` ya da `.git` adresini kaynak zip adresine çevirir (HTML sayfası inmesin).
+fn github_repo_zip(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("https://github.com/").or_else(|| url.strip_prefix("https://www.github.com/"))?;
+    let rest = rest.split(['?', '#']).next()?.trim_end_matches('/');
+    let mut parts = rest.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?.trim_end_matches(".git"));
+    if parts.next().is_some() || owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    Some((format!("https://github.com/{owner}/{repo}/archive/HEAD.zip"), format!("{repo}.zip")))
+}
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -508,6 +607,7 @@ impl Manager {
     pub fn set_settings(&self, mut s: Settings) -> Settings {
         s.connections = s.connections.clamp(1, 32);
         s.max_concurrent = s.max_concurrent.clamp(1, 32);
+        s.spread_count = s.spread_count.clamp(1, 8);
         s.speed_limit_kbps = s.speed_limit_kbps.min(10_000_000);
         s.schedule_start = s.schedule_start.min(1439);
         s.schedule_end = s.schedule_end.min(1439);
@@ -540,10 +640,12 @@ impl Manager {
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return Err("Yalnızca http/https bağlantıları desteklenir".into());
         }
+        let (url, repo_name) = github_repo_zip(&url).map_or((url, None), |(u, n)| (u, Some(n)));
         let name = req
             .filename
             .as_deref()
             .map(filename::sanitize)
+            .or(repo_name)
             .or_else(|| filename::from_url(&url))
             .unwrap_or_else(|| "indirme".into());
         let id = format!("{:x}{:x}", now_ms(), rand_suffix());
@@ -842,9 +944,11 @@ impl Manager {
         }
         job.rec.downloaded = bytes;
         job.meta = meta.to_vec();
+        job.rate_limited = meta.iter().any(|m| m.waiting);
         if let Some(st) = job.rec.state.as_mut() {
             // Parça listesi indirme sırasında değişebilir (boşta kalan bağlantı parça böler).
             st.segments = segments.to_vec();
+            st.conn = ConnSummary::from_meta(meta, st.conn.as_ref());
         }
         // Çökme olursa en fazla birkaç saniyelik ilerleme kaybolsun.
         if job.last_persist.elapsed() >= Duration::from_secs(3) {
@@ -932,6 +1036,7 @@ impl Manager {
                     headers: r.headers.clone(),
                     mirrors: r.mirrors.clone(),
                     spread_ips: self.settings().spread_ips,
+                    spread_count: self.settings().spread_count as usize,
                     limiter: Some(self.0.limiter.clone()),
                 },
                 r.state.clone(),
@@ -944,7 +1049,18 @@ impl Manager {
             None => {
                 // Eklentiden gelen ad, sunucunun bildirdiğinden önceliklidir.
                 spec.filename = Some(hinted_name).filter(|n| n != "indirme");
-                match engine::prepare(&self.0.client, &spec).await {
+                let me = self.clone();
+                let wid = id.clone();
+                let on_wait = move || {
+                    let dto = {
+                        let mut jobs = lock(&me.0.jobs);
+                        let Some(job) = jobs.get_mut(&wid) else { return };
+                        job.rate_limited = true;
+                        job.dto()
+                    };
+                    (me.0.emit)(Event::Update(dto));
+                };
+                match engine::prepare_with(&self.0.client, &spec, &on_wait).await {
                     Ok(s) => s,
                     Err(e) => {
                         self.finish_failed(&id, e.to_string());
@@ -964,6 +1080,7 @@ impl Manager {
                 job.rec.filename = n.to_string_lossy().into_owned();
             }
             job.rec.total = state.total.unwrap_or(0);
+            job.rate_limited = false;
             job.rec.state = Some(state.clone());
             self.persist(&job.rec);
             (self.0.emit)(Event::Update(job.dto()));
@@ -983,25 +1100,37 @@ impl Manager {
     }
 
     async fn drive_video(&self, id: String, token: CancellationToken) {
-        let (url, dest_dir, quality, headers) = {
+        let (url, name, dest_dir, quality, headers) = {
             let mut jobs = lock(&self.0.jobs);
             let Some(job) = jobs.get_mut(&id) else { return };
             job.rec.status = Status::Downloading;
+            job.video = VideoStats::default();
             job.last_tick = Instant::now();
             (self.0.emit)(Event::Update(job.dto()));
             let r = &job.rec;
-            (r.url.clone(), r.dest_dir.clone(), r.quality.clone(), r.headers.clone())
+            (r.url.clone(), r.filename.clone(), r.dest_dir.clone(), r.quality.clone(), r.headers.clone())
         };
         if !self.0.tools.ready() {
-            self.finish_failed(&id, "Video araçları (yt-dlp, ffmpeg) kurulu değil; videoyu yeniden ekleyin".into());
-            return;
+            // Tarayıcı eklentisi gibi `video_prepare` çağırmayan yollar için eksik araçları burada kurarız.
+            let client = self.client();
+            let installed = tokio::select! {
+                r = video::ensure(&client, &self.0.tools, Box::new(|_, _| {})) => r,
+                _ = token.cancelled() => return,
+            };
+            if let Err(e) = installed {
+                self.finish_failed(&id, format!("Video araçları kurulamadı: {e}"));
+                return;
+            }
         }
         let me = self.clone();
+        let me2 = self.clone();
         let pid = id.clone();
+        let pid2 = id.clone();
         let outcome = video::run(
             RunSpec {
                 tools: &self.0.tools,
                 url: &url,
+                name: &name,
                 dest_dir: &dest_dir,
                 quality: &quality,
                 headers: &headers,
@@ -1009,9 +1138,28 @@ impl Manager {
             },
             token,
             move |p| me.video_progress(&pid, p),
+            move |n| me2.video_note(&pid2, n),
         )
         .await;
         self.finish_video(&id, outcome);
+    }
+
+    fn video_note(&self, id: &str, n: video::Note) {
+        let mut jobs = lock(&self.0.jobs);
+        let Some(job) = jobs.get_mut(id) else { return };
+        match n {
+            video::Note::Throttled => job.video.throttled += 1,
+            video::Note::Streams(k) => job.video.streams = k,
+            video::Note::StreamStarted => {
+                job.video.started += 1;
+                // Yeni akışın parça sayacı bir öncekinin değerini taşımasın.
+                job.fragments = None;
+            }
+        }
+        if job.last_tick.elapsed() >= Duration::from_millis(250) {
+            job.last_tick = Instant::now();
+            (self.0.emit)(Event::Update(job.dto()));
+        }
     }
 
     fn video_progress(&self, id: &str, p: video::Progress) {
@@ -1021,6 +1169,7 @@ impl Manager {
             return;
         }
         job.speed = p.speed;
+        job.fragments = p.fragments;
         job.rec.downloaded = p.downloaded;
         if p.total > 0 {
             job.rec.total = p.total.max(p.downloaded);
@@ -1599,5 +1748,20 @@ mod tests {
         }
         assert_eq!(count(&m, Status::Completed), 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod github_zip_tests {
+    use super::github_repo_zip;
+
+    #[test]
+    fn rewrites_repo_urls_only() {
+        let (u, n) = github_repo_zip("https://github.com/Fatal-IV/stok-takip.git").unwrap();
+        assert_eq!(u, "https://github.com/Fatal-IV/stok-takip/archive/HEAD.zip");
+        assert_eq!(n, "stok-takip.zip");
+        assert!(github_repo_zip("https://github.com/Fatal-IV/stok-takip/").is_some());
+        assert!(github_repo_zip("https://github.com/Fatal-IV/stok-takip/releases/download/v1/a.zip").is_none());
+        assert!(github_repo_zip("https://example.com/a/b").is_none());
     }
 }

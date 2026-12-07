@@ -21,7 +21,17 @@ pub async fn probe(
     url: &str,
     headers: &[(String, String)],
 ) -> Result<ProbeInfo, EngineError> {
-    // Sunucu 429 verirse birkaç kez bekleyip yeniden dene.
+    probe_with(client, url, headers, &|| {}).await
+}
+
+/// `probe`; 429 yüzünden beklemeye geçilirken her seferinde `on_wait` çağrılır.
+pub async fn probe_with(
+    client: &Client,
+    url: &str,
+    headers: &[(String, String)],
+    on_wait: &(dyn Fn() + Sync),
+) -> Result<ProbeInfo, EngineError> {
+    // Sunucu 429 verirse altı kez bekleyip yeniden dene.
     let mut tries = 0;
     let resp = loop {
         let mut req = client.get(url).header(RANGE, "bytes=0-0");
@@ -29,12 +39,12 @@ pub async fn probe(
             req = req.header(k, v);
         }
         let resp = req.send().await?;
-        if resp.status() != StatusCode::TOO_MANY_REQUESTS || tries >= 4 {
+        if resp.status() != StatusCode::TOO_MANY_REQUESTS || tries >= 6 {
             break resp;
         }
         tries += 1;
-        let wait = super::download::retry_after_of(&resp).unwrap_or(2u64.pow(tries)).clamp(1, 30);
-        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        on_wait();
+        tokio::time::sleep(super::download::throttle_wait(tries, super::download::retry_after_of(&resp))).await;
     };
     let status = resp.status();
     if !status.is_success() {
