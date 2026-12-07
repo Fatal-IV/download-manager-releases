@@ -21,9 +21,10 @@ export function AddDialog({ onClose }: { onClose: () => void }) {
   const [url, setUrl] = useState('')
   const defaultConnections = useStore((s) => s.settings.connections)
   const [connections, setConnections] = useState(defaultConnections)
-  const [mirrorsOpen, setMirrorsOpen] = useState(false)
+  const { downloadDir, sortByCategory, advancedAdd } = useStore((s) => s.settings)
+  const [mirrorsOpen, setMirrorsOpen] = useState(advancedAdd)
   const [mirrorText, setMirrorText] = useState('')
-  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(advancedAdd)
   const [sha256, setSha256] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -31,7 +32,6 @@ export function AddDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
-  const { downloadDir, sortByCategory } = useStore((s) => s.settings)
   const [defaultDir, setDefaultDir] = useState('')
   useEffect(() => {
     api.defaultDownloadDir().then(setDefaultDir).catch(() => {})
@@ -176,14 +176,18 @@ export function AddDialog({ onClose }: { onClose: () => void }) {
                   ))}
                 </div>
               </div>
-              <button type="button" onClick={() => setMirrorsOpen(!mirrorsOpen)} aria-expanded={mirrorsOpen} className={dashed}>
-                {mirrorsOpen ? <Minus size={14} /> : <Plus size={14} />}
-                Ek indirme adresi{mirrors.length > 0 && ` · ${mirrors.length}`}
-              </button>
-              <button type="button" onClick={() => setAdvancedOpen(!advancedOpen)} aria-expanded={advancedOpen} className={dashed}>
-                {advancedOpen ? <Minus size={14} /> : <Plus size={14} />}
-                Doğrulama ve giriş bilgisi
-              </button>
+              {advancedAdd && (
+                <>
+                  <button type="button" onClick={() => setMirrorsOpen(!mirrorsOpen)} aria-expanded={mirrorsOpen} className={dashed}>
+                    {mirrorsOpen ? <Minus size={14} /> : <Plus size={14} />}
+                    Ek indirme adresi{mirrors.length > 0 && ` · ${mirrors.length}`}
+                  </button>
+                  <button type="button" onClick={() => setAdvancedOpen(!advancedOpen)} aria-expanded={advancedOpen} className={dashed}>
+                    {advancedOpen ? <Minus size={14} /> : <Plus size={14} />}
+                    Doğrulama ve giriş bilgisi
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

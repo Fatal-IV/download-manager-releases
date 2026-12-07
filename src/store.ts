@@ -99,7 +99,7 @@ export const useStore = create<State>((set, get) => ({
   sort: (localStorage.getItem('sort') as SortKey | null) ?? 'newest',
   speedHistory: {},
   theme: savedTheme,
-  settings: { connections: 8, spreadIps: true, spreadCount: 2, maxConcurrent: 3, downloadDir: '', speedLimitKbps: 0, scheduleEnabled: false, scheduleStart: 120, scheduleEnd: 480, notifyOnComplete: true, sortByCategory: false, scanOnComplete: false, startMinimized: true, notifyKinds: { downloadComplete: true, downloadFailed: true, hash: true, verify: true, scan: true } },
+  settings: { connections: 8, spreadIps: true, spreadCount: 2, maxConcurrent: 3, downloadDir: '', speedLimitKbps: 0, scheduleEnabled: false, scheduleStart: 120, scheduleEnd: 480, notifyOnComplete: true, sortByCategory: false, scanOnComplete: false, startMinimized: true, advancedAdd: false, notifyKinds: { downloadComplete: true, downloadFailed: true, hash: true, verify: true, scan: true } },
 
   notifications: [],
   toasts: [],

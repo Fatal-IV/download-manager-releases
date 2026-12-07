@@ -14,3 +14,5 @@ test('listedeki her başlık ayar ekranında var', () => {
 test('sonuç doğru alt kategoriyi gösterir', () => assert.equal(searchSettings('windows ile')[0].part, 'Başlangıç'))
 test('Windows bildirimi yeni adıyla bulunur', () =>
   assert.equal(searchSettings('tamamlandığında')[0]?.title, 'İndirme tamamlandığında bildirim göster'))
+test('gelişmiş seçenekler anahtarı Bağlantılar altında bulunur', () =>
+  assert.equal(searchSettings('gelişmiş seçenekler')[0]?.part, 'Bağlantılar'))

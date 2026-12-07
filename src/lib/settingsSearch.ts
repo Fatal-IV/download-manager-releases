@@ -15,7 +15,7 @@ export const SETTING_PARTS: Record<SettingsTab, Record<string, string[]>> = {
     Başlangıç: ['Windows ile başlat', 'Tepside küçültülmüş başlat'],
   },
   transfer: {
-    Bağlantılar: ['Varsayılan bağlantı sayısı', 'Aynı anda indirme sayısı', 'CDN sunucularına dağıt', 'Kaç sunucuya bölünsün'],
+    Bağlantılar: ['Varsayılan bağlantı sayısı', 'Aynı anda indirme sayısı', 'CDN sunucularına dağıt', 'Kaç sunucuya bölünsün', 'Gelişmiş Seçenekler'],
     'Hız ve zaman': ['Hız sınırı', 'Zamanlayıcı'],
     Ölçüm: [],
   },

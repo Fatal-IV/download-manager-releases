@@ -114,11 +114,10 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const focus = pickFocus(visible, selectedId, filter)
   const rest = visible.filter((d) => d.id !== focus?.id)
-  const totalSpeed = all.reduce((sum, d) => sum + d.speed, 0)
 
   return (
     <div className="relative h-full">
-      <Dock counts={counts} onAdd={() => setAdding(true)} speed={totalSpeed} />
+      <Dock counts={counts} onAdd={() => setAdding(true)} />
 
       {/* İçerik dock'un arkasından kayar; cam efekti bu sayede görünür. */}
       <main className="h-full overflow-y-auto px-6 pb-8 pt-28">

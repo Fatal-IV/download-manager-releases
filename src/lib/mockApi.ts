@@ -57,7 +57,7 @@ export function createMockApi(): Api {
     }
   }, 250)
 
-  let settings: Settings = { connections: 8, spreadIps: true, spreadCount: 2, maxConcurrent: 3, downloadDir: 'C:\\Users\\kullanici\\Downloads', speedLimitKbps: 0, scheduleEnabled: false, scheduleStart: 120, scheduleEnd: 480, notifyOnComplete: true, sortByCategory: false, scanOnComplete: false, startMinimized: true, notifyKinds: { downloadComplete: true, downloadFailed: true, hash: true, verify: true, scan: true } }
+  let settings: Settings = { connections: 8, spreadIps: true, spreadCount: 2, maxConcurrent: 3, downloadDir: 'C:\\Users\\kullanici\\Downloads', speedLimitKbps: 0, scheduleEnabled: false, scheduleStart: 120, scheduleEnd: 480, notifyOnComplete: true, sortByCategory: false, scanOnComplete: false, startMinimized: true, advancedAdd: false, notifyKinds: { downloadComplete: true, downloadFailed: true, hash: true, verify: true, scan: true } }
 
   const speedSubs = new Set<(u: SpeedUpdate) => void>()
   let cancelled = false

@@ -455,6 +455,12 @@ export function SettingsDialog() {
                   />
                 </Row>
               )}
+              <SwitchRow
+                checked={settings.advancedAdd}
+                onChange={() => save({ advancedAdd: !settings.advancedAdd })}
+                title="Gelişmiş Seçenekler"
+                hint="Açıkken indirme penceresinde “Ek indirme adresi” ile “Doğrulama ve giriş bilgisi” bölümleri görünür ve açık gelir."
+              />
             </Card>
 
             <Card title="Hız ve zaman">
@@ -565,7 +571,7 @@ export function SettingsDialog() {
               <Row
                 showHint
                 title="Ek indirme adresleri"
-                hint={'Aynı dosya başka sitelerde de duruyorsa, indirmeyi eklerken "Ek indirme adresleri" bölümünden girebilirsiniz; dosya birden fazla siteden aynı anda indirilir.'}
+                hint={'Aynı dosya başka sitelerde de duruyorsa, İndirme › Bağlantılar altından "Gelişmiş Seçenekler"i açıp indirmeyi eklerken "Ek indirme adresi" bölümünden girebilirsiniz; dosya birden fazla siteden aynı anda indirilir.'}
               />
             </Card>
           </>

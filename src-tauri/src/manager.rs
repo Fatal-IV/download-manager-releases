@@ -158,6 +158,8 @@ pub struct Settings {
     pub scan_on_complete: bool,
     /// Windows ile başlatıldığında pencere açılmadan tepside küçültülmüş başla.
     pub start_minimized: bool,
+    /// İndirme penceresinde ek adres ve giriş bilgisi bölümlerini göster.
+    pub advanced_add: bool,
     /// Hangi uygulama içi bildirim gruplarının açık olduğu.
     pub notify_kinds: crate::notifications::NotifyKinds,
 }
@@ -178,6 +180,7 @@ impl Default for Settings {
             sort_by_category: false,
             scan_on_complete: false,
             start_minimized: true,
+            advanced_add: false,
             notify_kinds: Default::default(),
         }
     }

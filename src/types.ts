@@ -101,6 +101,8 @@ export interface Settings {
   /** Bitince Windows Defender ile tara. */
   scanOnComplete: boolean
   startMinimized: boolean
+  /** İndirme penceresinde ek adres ve giriş bilgisi bölümleri gösterilsin mi. */
+  advancedAdd: boolean
   /** Hangi uygulama içi bildirim gruplarının açık olduğu. */
   notifyKinds: NotifyKinds
 }
