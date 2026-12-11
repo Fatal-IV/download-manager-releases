@@ -29,7 +29,7 @@
 ## ✨ Nedir?
 
 **İndirme Yöneticisi**, büyük dosyaları tek bir bağlantıya mahkûm kalmadan indirmeni sağlayan hafif bir Windows uygulamasıdır.
-Dosyayı parçalara böler, parçaları aynı anda ayrı bağlantılarla indirir ve sonunda birleştirir. Hız sınırı ve zamanlayıcı gibi günlük hayatı kolaylaştıran özelliklerle gelir..
+Dosyayı parçalara böler, parçaları aynı anda ayrı bağlantılarla indirir ve sonunda birleştirir. Tarayıcı eklentisiyle sayfada oynayan videoları da yakalayıp indirmeni sağlar; yavaş internette "indir, sonra izle" için biçilmiş kaftandır. Cam efektli arayüzü; hız sınırı, zamanlayıcı ve otomatik güncelleme gibi günlük hayatı kolaylaştıran özelliklerle birlikte gelir.
 
 <div align="center">
 <img src="assets/demo.svg" alt="Parçalı indirme ve canlı hız grafiği (temsili animasyon)" width="90%"/>
@@ -49,18 +49,18 @@ Dosyayı parçalara böler, parçaları aynı anda ayrı bağlantılarla indirir
 - **Parçalı indirme:** Dosya 1–32 parçaya bölünüp aynı anda iner
 - **CDN'e dağıtma:** Bağlantılar sunucunun birden çok adresine paylaştırılır
 - **Yansı (mirror) adresleri:** Aynı dosyayı birden çok kaynaktan çek
-- **Hız testi:** Kaç bağlantının gerçekten işe yaradığını ölç
+- **Hız testi:** Kaç bağlantının gerçekten işe yaradığını ölçün
 - **Akıllı geri çekilme:** Sunucu 429 verirse bağlantı sayısı kendiliğinden düşer
 
 </td>
 <td width="50%" valign="top">
 
 ### 🎛️ Denetim
-- **Hız sınırı:** İnternetin başka işlere de kalsın
-- **Zamanlayıcı:** İndirmeler yalnızca seçtiğin saat aralığında çalışsın (ör. gece 02:00–08:00)
+- **Hız sınırı:** İnternet bağlantınız başka işlere de kalsın
+- **Zamanlayıcı:** İndirmeler yalnızca seçtiğiniz saat aralığında çalışsın (ör. gece 02:00–08:00)
 - **Aynı anda indirme sınırı** ve otomatik **kuyruk**
 - **Duraklat / sürdür**, kapatıp açsan da kaldığı yerden devam
-- **Canlı hız grafiği** her indirmede ne kadar hız aldığına dair temsili grafik
+- **Canlı hız grafiği:** her indirmede ne kadar hız aldığına dair temsili grafik
 
 </td>
 </tr>
@@ -70,7 +70,7 @@ Dosyayı parçalara böler, parçaları aynı anda ayrı bağlantılarla indirir
 ### 🗂️ Düzen
 - **Türüne göre otomatik klasör:** Video, Müzik, Görseller, Belgeler, Arşivler, Programlar
 - **Arama, süzme ve sıralama:** ad, boyut, ilerleme, hız
-- **Bitince bildirim:** Windows bildirimi ile haber alırsın
+- **Bitince bildirim:** Windows bildirimi ile haber alırsınız
 - **Açık ve koyu tema**
 
 </td>
@@ -79,9 +79,32 @@ Dosyayı parçalara böler, parçaları aynı anda ayrı bağlantılarla indirir
 ### 🔄 Güvenilirlik
 - **Ağ koparsa duraklar, gelince kendiliğinden devam eder**
 - **Windows ile başlatma** ve **sistem tepsisinde çalışma**
-- **Otomatik güncelleme:** yeni sürüm arka planda iner, sen "Yenile" dersin
-- **Yenilikler penceresi:** güncelleme sonrası neyin değiştiğini görürsün
+- **Otomatik güncelleme:** yeni sürüm arka planda iner, siz "Yenile" dersiniz
+- **Yenilikler penceresi:** güncelleme sonrası neyin değiştiğini görürsünüz
 - Güncellemeler **imzalıdır**; doğrulanmayan paket kurulmaz
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### 🎬 Video
+- **Sayfada oynayan videoları yakalar:** mp4, webm, mkv ve HLS/DASH akışları, iframe içindeki oynatıcılar dahil
+- **Görüntü ve ses ayrı gelse de** ikisini indirir, tek dosyada birleştirir
+- **Parça haritası:** HLS/DASH parçaları çubukta kutu kutu görünür, inenler dolar
+- **Sunucu ayrıntıları:** sunucu, akış sırası ve sunucunun hız sınırı (429) sayısı
+- Sunucu hız sınırı koyarsa **bekleyerek sürer**, bozuk parçayı sessizce atlamaz
+- yt-dlp ve ffmpeg yoksa kurulumda sorulup indirilir
+
+</td>
+<td width="50%" valign="top">
+
+### 🌐 Tarayıcı eklentisi
+- Chrome ve Edge'deki indirmeleri uygulamaya devreder
+- Video bulunan sayfada simgede **sayı** ve isteğe bağlı yüzen **⬇ düğmesi**
+- Sağ tık menüsünden herhangi bir bağlantıyı gönder
+- Uygulama kapalıysa tarayıcı indirmeyi kendisi yapar
+- Her şey **yalnızca bu bilgisayarda** konuşur (`127.0.0.1`)
 
 </td>
 </tr>
@@ -111,7 +134,9 @@ Dosyayı parçalara böler, parçaları aynı anda ayrı bağlantılarla indirir
 
 **3 · Kullan**
 
-Bağlantıyı yapıştır, **+** düğmesine bas. Gerisini uygulama halleder.
+Bağlantıyı yapıştırın, **+** düğmesine basın. Gerisini uygulama halleder.
+
+<sub>Kurulum sırasında video araçları (ffmpeg, yt-dlp) yoksa indirmeyi önerir; isterseniz atlayabilirsiniz.</sub>
 
 </td>
 </tr>
@@ -119,11 +144,26 @@ Bağlantıyı yapıştır, **+** düğmesine bas. Gerisini uygulama halleder.
 
 > [!NOTE]
 > Kurulum dosyası henüz bir kod imzalama sertifikasıyla imzalanmadığından Windows **SmartScreen** "Bilinmeyen yayıncı" uyarısı gösterebilir.
-> Bu durumda **Ek bilgi → Yine de çalıştır** seçeneğini kullanabilirsin.
+> Bu durumda **Ek bilgi → Yine de çalıştır** seçeneğini kullanabilirsiniz.
 
 **Sistem gereksinimleri:** Windows 10 veya 11 (64 bit) · WebView2 (Windows 11'de hazır gelir).
 
-**Güncelleme:** Uygulamayı bir kez kurman yeter. Sonraki sürümler otomatik gelir; istersen **Ayarlar → Güncellemeler → Güncellemeleri denetle** ile elle de bakabilirsin.
+**Güncelleme:** Uygulamayı bir kez kurmanız yeter. Sonraki sürümler otomatik gelir; isterseniz **Ayarlar → Güncellemeler → Güncellemeleri denetle** ile elle de bakabilirsiniz.
+
+---
+
+## 🌐 Tarayıcı eklentisi
+
+Eklenti uygulamayla birlikte gelir. Chrome veya Edge'e **bir kez** eklemeniz yeter:
+
+1. Uygulamada **Ayarlar → Tarayıcı eklentisi → Eklenti klasörünü aç**'a basın.
+2. Tarayıcıda `chrome://extensions` adresini açın ve sağ üstten **Geliştirici modu**'nu açın.
+3. **Paketlenmemiş öğe yükle**'ye basın ve az önce açılan klasörü seçin.
+4. Bir sayfada video oynatın: eklenti simgesinde sayı çıkar. Simgeye (ya da sayfadaki ⬇ düğmesine) tıklayın ve **İndir**'e basın.
+
+> [!NOTE]
+> **DRM korumalı** (Widevine vb.) içerikler indirilemez. Eklentiyi yalnızca indirme hakkına sahip olduğunuz içerikler için kullanın.
+> Uygulama güncellenince eklenti dosyaları da güncellenir; yeni özelliklerin gelmesi için `chrome://extensions` sayfasında eklentiyi bir kez **yenileyin**.
 
 ---
 
@@ -132,13 +172,25 @@ Bağlantıyı yapıştır, **+** düğmesine bas. Gerisini uygulama halleder.
 <details>
 <summary><b>Parça sayısını artırmak her zaman hızlandırır mı?</b></summary>
 
-Hayır. Bazı sunucular tek bağlantıya hız sınırı koyar, bazıları ise bağlantı sayısına. Ayarlar'daki **hız testi**, senin bağlantın ve o sunucu için hangi sayının en iyi olduğunu ölçer.
+Hayır. Bazı sunucular tek bağlantıya hız sınırı koyar, bazıları ise bağlantı sayısına. Ayarlar'daki **hız testi**, sizin bağlantınız ve o sunucu için hangi sayının en iyi olduğunu ölçer.
+</details>
+
+<details>
+<summary><b>Video neden iki kez indirir gibi görünüyor?</b></summary>
+
+HLS/DASH akışlarında görüntü ve ses çoğunlukla **ayrı akışlardır**. Uygulama önce birini, sonra diğerini indirir; bu yüzden çubuk bir kez daha başlar. Bittiğinde ikisi tek dosyada birleştirilir. **Sunucu ayrıntıları** bölümü hangi akışta olduğunu ("Akış 1 / 2") gösterir.
+</details>
+
+<details>
+<summary><b>Video indirmesi neden yavaş?</b></summary>
+
+Bazı video sunucuları istek hızını sınırlar (HTTP 429). Uygulama bu durumda bekleyip yeniden dener ve **Sunucu ayrıntıları**nda kaç kez sınırlandığını gösterir. Bu sınır sunucudadır; internet hızınız ne olursa olsun aşılamaz.
 </details>
 
 <details>
 <summary><b>Pencereyi kapatınca indirmeler durur mu?</b></summary>
 
-Hayır. Pencereyi kapatmak uygulamayı sistem tepsisine indirir, indirmeler sürer. Tamamen çıkmak için tepsi simgesine sağ tıklayıp **Çık**'ı seç. Çıkarken yarım kalanlar bir sonraki açılışta kendiliğinden devam eder.
+Hayır. Pencereyi kapatmak uygulamayı sistem tepsisine indirir, indirmeler sürer. Tamamen çıkmak için tepsi simgesine sağ tıklayıp **Çık**'ı seçin. Çıkarken yarım kalanlar bir sonraki açılışta kendiliğinden devam eder.
 </details>
 
 <details>
@@ -160,4 +212,3 @@ Evet. Uygulamanın tam kaynak kodu bu depodadır (`src/`, `src-tauri/`, `extensi
 <div align="center">
 <sub>Yapımcı: <a href="https://github.com/Fatal-IV">Fatal-IV</a> · Tauri, Rust ve React ile geliştirildi</sub>
 </div>
-

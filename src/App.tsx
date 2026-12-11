@@ -126,7 +126,7 @@ export default function App() {
 
           <header className="mb-3 flex flex-wrap items-center gap-3">
             <h1 className="mr-auto text-lg font-semibold tracking-tight">
-              {filter === 'all' ? 'Tüm indirmeler' : filter === 'active' ? 'Devam edenler' : 'Tamamlananlar'}
+              {filter === 'all' ? 'Tüm Dosyalar' : filter === 'active' ? 'Etkin' : 'Tamamlanan'}
             </h1>
             <label className="flex h-9 w-56 items-center gap-2 rounded-full border border-edge bg-panel px-3 text-sm focus-within:border-accent/60">
               <Search size={15} className="shrink-0 text-mute" />

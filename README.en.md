@@ -2,7 +2,7 @@
 
 # Download Manager (İndirme Yöneticisi)
 
-A free, modern download manager for Windows, in the spirit of IDM. It splits files into segments and downloads them over several connections, supports pause/resume, and integrates with the browser through a small extension.
+A free, modern download manager for Windows, in the spirit of IDM. It splits files into segments and downloads them over several connections, supports pause/resume, and integrates with the browser through a small extension that can also capture the videos playing on a page.
 
 Built with [Tauri 2](https://tauri.app) (Rust backend) and React + TypeScript + Tailwind (UI). The interface is currently in Turkish.
 
@@ -16,7 +16,9 @@ Installers are published at [Fatal-IV/download-manager-releases](https://github.
 - Sorting into category folders, search/sort, and a live speed graph
 - Optional SHA-256 verification and an optional Windows Defender scan of finished files
 - Authenticated downloads (HTTP basic auth, cookie header)
-- Video/audio downloads through [yt-dlp](https://github.com/yt-dlp/yt-dlp)
+- Video/audio downloads through [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg; the installer offers to download them if they are missing
+- **Video capture:** the browser extension detects videos on the page (mp4, webm, mkv, HLS/DASH, including players inside iframes) and downloads them; separate video and audio streams are merged into one file
+- Segment map for HLS/DASH and a "server details" panel (server, stream order, rate-limit count) on video downloads
 - System tray, start with Windows, desktop notifications
 - Connection speed test
 - Browser extension (Chromium, Manifest V3) that hands browser downloads over to the app
@@ -60,7 +62,9 @@ Installers are not code-signed with a Windows certificate, so Windows SmartScree
 
 ## Browser extension
 
-The `extension/` folder is an unpacked Manifest V3 extension. In Chrome or Edge open `chrome://extensions`, enable developer mode, choose "Load unpacked" and select the folder. It only works while the app is running; otherwise the browser downloads the file itself. Downloads that start from `blob:` or `data:` addresses stay in the browser because the app cannot fetch them.
+The app ships with the extension: open **Settings → Tarayıcı eklentisi → Eklenti klasörünü aç** to find the folder. The `extension/` folder is an unpacked Manifest V3 extension. In Chrome or Edge open `chrome://extensions`, enable developer mode, choose "Load unpacked" and select the folder. It only works while the app is running; otherwise the browser downloads the file itself. Downloads that start from `blob:` or `data:` addresses stay in the browser because the app cannot fetch them.
+
+The extension also detects videos on the page (mp4, webm, mkv, HLS `.m3u8`, DASH `.mpd`, including players inside iframes). A badge on the toolbar icon shows how many were found; open the popup (or the optional floating button on the page) and press "İndir" to send one to the app, which downloads it with yt-dlp and ffmpeg. DRM-protected streams (e.g. Widevine) are not supported.
 
 ## Project layout
 
@@ -74,4 +78,3 @@ scripts/        Release script
 ## License
 
 Source-available, all rights reserved. The code is public so it can be reviewed and built for personal use, but it may not be redistributed, modified for distribution or used commercially without permission. See [LICENSE](LICENSE).
-
